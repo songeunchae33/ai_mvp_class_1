@@ -146,7 +146,7 @@
   .sheet .ans { display: flex; gap: 10px; align-items: flex-start; }
   .sheet .ans p { margin: 0; background: var(--card); border-radius: 6px 18px 18px 18px; padding: 12px 14px; font-size: calc(15px * var(--fs, 1)); line-height: 1.7; white-space: pre-wrap; flex: 1; }
 
-  .toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: var(--ink); color: #fff; font-size: calc(13px * var(--fs, 1)); padding: 10px 16px; border-radius: 999px; z-index: 30; max-width: 90vw; }
+  .toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: var(--ink); color: #fff; font-size: calc(13px * var(--fs, 1)); padding: 10px 16px; border-radius: 999px; z-index: 70; max-width: 90vw; } /* 팝업(.modal-back 60) 위에 보이게: 사용성 테스트 문제 7 */
 
   /* 마이페이지 / 첫 설문 */
   .page-head { display: flex; align-items: center; gap: 4px; padding: 14px 12px 6px 4px; position: sticky; top: 0; z-index: 5; background: var(--bg); }
@@ -1272,6 +1272,10 @@
   .inv-mixmini > span:first-child { display: flex; flex-direction: column; gap: 2px; } .inv-mixmini b { font-size: calc(16px * var(--fs, 1)); }
   .inv-mixmini .plus { font-size: calc(18px * var(--fs, 1)); color: var(--green); display: inline-flex; align-items: center; justify-content: center; }
   .qplus { background: var(--mint); color: var(--green) !important; border-radius: 999px; padding: 2px 10px; font-size: calc(13px * var(--fs, 1)); font-weight: 700; }
+  /* 홈 「오늘 나에게 중요한 3가지」 카드에 연한 파랑 면 (DESIGN.md deep-blue-bg): 사용성 테스트 문제 11 "너무 무채색" */
+  #h-impact .impact { background: #EEF3FF !important; border-color: #DCE5FB !important; }
+  /* 홈 칸 제목을 한 단계 크게: 사용성 테스트 문제 12 "글씨가 한 눈에 들어오게" */
+  .home .sec-title h2 { font-size: calc(20px * var(--fs, 1)); line-height: 28px; }
 </style>
 </head>
 <body>

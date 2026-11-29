@@ -1152,11 +1152,11 @@ function islandConcepts(catId, n) { return stageConcepts(catId).filter((c) => c.
 function islandDone(catId, n) { const l = islandConcepts(catId, n); return l.length > 0 && l.every(mastered); }
 function islandOpen(catId, n) { for (let k = 1; k < n; k++) if (!islandDone(catId, k)) return false; return true; }
 // 빠른 퀴즈 5문제: 열린 개념의 지금 단계에서 무작위로 (틀린 것 먼저)
-function pickQuick() {
+function pickQuick(mode = learnMode()) {
   const L = data.learn;
   const cand = [];
   // 경제 기초면 경제 기초 문제에서만 (요즘 화제 문제 먼저)
-  if (learnMode() !== "exam") {
+  if (mode !== "exam") {
     const hot = new Set(hotEvents().map(basicFor).filter(Boolean).map((c) => c.id));
     const pool = basicList();
     const out = pool.filter((c) => !mastered(c)).map((c) => ({ id: c.id, lv: 0, w: (isWrong(c) ? 0 : 2) + (hot.has(c.id) ? 0 : 1) + Math.random() }))
@@ -1210,6 +1210,7 @@ function modalConcept(m) {
       ${ev ? `<p class="hint" style="margin:0">요즘 화제 · ${esc(ev.title)}</p>` : ""}
       <div class="c-quiz">${quizBox(c, 0, false)}</div>
       ${newsBlock(c)}
+      ${ans && next ? `<p class="hint" style="margin:0">다음 문제는 다른 화제예요 · <b>${esc(next.term)}</b></p>` : ""}
       <div class="inline">${ans ? `<button class="btn ghost" data-act="qp-back" style="flex:1">공부로</button>${next ? `<button class="btn" data-act="concept-open" data-id="${next.id}" style="flex:2">다음 문제 ›</button>` : ""}`
         : `<button class="btn ghost" data-act="note-toggle" data-id="${c.id}" style="flex:1">${learnState.notes[c.id] ? "★ 노트에서 빼기" : "☆ 노트에 담기"}</button><button class="btn ghost" data-act="qp-back" style="flex:1">공부로</button>`}</div>`;
   }
@@ -1375,12 +1376,18 @@ function homeBlocks() {
 
   const tq = todayQuiz();
   // 오늘의 퀴즈(요즘 화제에 이어지는 경제 기초 문제). + 를 누르면 경제 공부 탭으로
+  // 오늘의 퀴즈를 푼 뒤 다음 퀴즈로 바로 (경제 공부의 목적 고르기를 몰라도 되게, 사용성 테스트 문제 2)
+  const homeQuickBtn = `<button class="btn block" data-act="home-quick">다음 퀴즈 5문제 풀기 ›</button>`;
+  // 맞혔으면 더 어려운 문제로 (시험 공부 문제 5개, 경제 공부의 공부 방법은 그대로): 사용성 테스트 문제 14 "퀴즈가 너무 쉬움"
+  const homeHardBtn = `<button class="link-btn" data-act="home-quick" data-v="exam" style="align-self:center">더 어려운 문제 풀기 (시험 공부) ›</button>`;
   const quizBlock = todayQuizShown(tq) ? `<section class="quiz" id="h-quiz">
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">${quizLabel(tq.c)} · ${esc(catName(tq.c.cat))}</span><span class="qplus">+ 전체</span></button>
       ${learnState.today?.hot && learnState.today.word ? `<p class="hint" style="margin:0">요즘 화제 · ${esc(learnState.today.word)}</p>` : ""}
       ${quizBox(tq.c, tq.lv, true, true, true)}
+      ${qa(tq.c, tq.lv) ? homeQuickBtn + (qa(tq.c, tq.lv).ok ? homeHardBtn : "") : ""}
     </section>` : `<section class="quiz" id="h-quiz">
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">경제 공부 · 요즘 화제 퀴즈 · 미션</span><span class="qplus">+</span></button>
+      ${homeQuickBtn}
     </section>`;
 
   const nq = nextQuestion();
@@ -3461,7 +3468,7 @@ function viewLearn() {
     ${lvCard}
     ${lumiSays("어떤 공부를 할까요? 두 공부의 경험치는 하나로 함께 쌓이고, 고른 건 위에서 언제든 바꿀 수 있어요.", "lookup", "flat")}
     <button class="card mode-pick" data-act="learn-mode" data-v="basic"><b>경제 기초 정보 습득</b><span class="hint">반도체 수출·FTA처럼 요즘 화제 뉴스로 쉬운 경제 퀴즈를 풀어요.</span></button>
-    <button class="card mode-pick" data-act="learn-mode" data-v="exam"><b>시험 공부 목적</b><span class="hint">국제금융·금융경제·베이지안 거시금융·투자운용사 수업 자료로 탈출 지도와 섬 문제를 풀고, ETF·연말정산·청약 같은 주제나 직접 고른 주제도 공부해요.</span></button>
+    <button class="card mode-pick" data-act="learn-mode" data-v="exam"><b>시험 공부 목적</b><span class="hint"><span style="color:var(--up);font-weight:700">대학 전공 수업 수준이에요. 처음이면 경제 기초를 골라요.</span> 국제금융·금융경제·베이지안 거시금융·투자운용사 수업 자료로 탈출 지도와 섬 문제를 풀고, ETF·연말정산·청약 같은 주제나 직접 고른 주제도 공부해요.</span></button>
     ${hotBlock}
     ${hub}
   </main>`;
@@ -4561,7 +4568,8 @@ function onbRiskTest(d) {
       <button class="link-btn" data-act="onb-rt-restart" style="align-self:flex-start;padding-left:0">다시 하기</button></div>`;
   }
   const q = RISK_TEST[T.step];
-  return `<div class="card form"><span class="lb">투자 성향 진단 ${T.step + 1} / ${RISK_TEST.length}</span>
+  return `<div class="card form"><span class="lb" style="font-size:calc(18px * var(--fs, 1));font-weight:700;color:var(--blue)">투자 성향 진단 ${T.step + 1} / ${RISK_TEST.length}</span>
+      <p class="hint" style="margin:0">아래 답을 하나 누르면 다음 문항으로 넘어가요</p>
       <p style="margin:0;font-size:calc(15px * var(--fs, 1));font-weight:700;line-height:1.5">${esc(q.q)}</p>
       <div class="rt-opts">${q.a.map(([label, v]) => `<button class="rt-opt" data-act="onb-rt" data-v="${v}">${esc(label)}</button>`).join("")}</div>
       <div style="display:flex;gap:12px">${T.step > 0 ? `<button class="link-btn" style="padding-left:0" data-act="onb-rt-back">‹ 이전 문항</button>` : ""}<button class="link-btn" style="padding-left:0" data-act="onb-manual">${ui.onb.manual ? "직접 고르기 닫기" : "진단 대신 직접 고를래요"}</button></div></div>`;
@@ -4646,7 +4654,7 @@ function viewOnboard() {
       <span class="lb">구독 중인 뉴스레터가 있나요?</span>
       <div class="chips">${LETTERS.map((l) => `<button class="chip ${d.letters.includes(l.id) ? "on" : ""}" data-act="letter" data-v="${l.id}" aria-pressed="${d.letters.includes(l.id)}">${l.name} · ${l.by}</button>`).join("")}
         ${d.customLetters.map((l, i) => `<span class="chip on">${esc(l.name)}<button class="icon-btn" style="width:28px;height:28px;color:#fff" data-act="rm-letter" data-i="${i}" aria-label="${esc(l.name)} 빼기">${ICON.x}</button></span>`).join("")}</div>
-      <span class="hint">목록에 없으면 직접 넣어요</span>
+      <span class="hint"><b>없으면 비워 두고 아래 「루미와 시작하기」를 누르면 설문이 끝나요.</b> 목록에 없는 뉴스레터는 직접 넣어요</span>
       <div class="inline"><label for="f-ln" class="sr">뉴스레터 이름</label><input class="field" id="f-ln" placeholder="이름" style="flex:1"><label for="f-lu" class="sr">뉴스레터 주소</label><input class="field" id="f-lu" placeholder="https://" style="flex:1.3"><button class="btn ghost" data-act="add-letter">추가</button></div>
     </div>
     <p class="hint" style="margin:0">자산·소득은 홈에서 하나씩 천천히 여쭤볼게요.</p>`;
@@ -5266,7 +5274,7 @@ function rkRet(x) {
 }
 function rankBlock() {
   if (!sync.on) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${seasonLabel(inv.season)}</span></div>
-      <div class="inv-lock">${mascot(36, "wave")}<p>구글로 로그인하면 같은 시즌 사람들과 순위를 겨뤄요. 로그인하지 않아도 게임과 배지는 그대로 할 수 있어요.</p></div>
+      <div class="inv-lock">${mascot(36, "wave")}<p><b>사고팔기는 로그인 없이 돼요.</b> 로그인은 순위를 볼 때만 필요해요.</p></div>
       <button class="btn ghost block" data-act="sync-start">구글로 로그인하고 순위 보기</button></section>`;
   const R = invData.rank;
   if (!R) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${seasonLabel(inv.season)}</span></div><p class="hint" style="margin:0">불러오는 중…</p></section>`;
@@ -5295,7 +5303,7 @@ function invMarketList() {
     const Q = quote(c.id);
     const D = c.us ? usdQuote(c.id) : null;
     return `<button class="inv-sr" data-act="inv-open" data-k="stock:${esc(c.id)}"><span><b>${esc(c.name)}</b><small class="hint">${esc(c.sector || "")}${D ? ` · ${usd$(D.v)}` : ""}</small></span>
-      <span class="inv-px"><b class="num">${Q ? fmt(Q.v) : "-"}원</b><small class="num ${tone(Q?.pct)}">${Q ? pct(Q.pct) : ""}</small></span></button>`;
+      <span class="inv-px"><b class="num">${Q ? fmt(Q.v) : "-"}원</b><small class="num ${tone(Q?.pct)}">${Q ? pct(Q.pct) : ""}</small><small style="color:var(--green);font-weight:700">눌러서 사기 ›</small></span></button>`;
   };
   const shown = G.companies.filter(hit);
   const usWait = !q && us && !shown.length ? `<p class="hint">${G.us?.ready ? "미국 종가를 모으는 중이에요. 잠시 뒤 다시 열어 주세요." : "미국 주식은 준비 중이에요. 곧 열려요!"}</p>` : "";
@@ -5544,6 +5552,10 @@ function modalInvTrade(m) {
     <div class="r"><b>수량</b><span class="inv-step"><button class="icon-btn" data-act="inv-qty" data-d="-1" aria-label="하나 빼기">−</button>
       <input class="field num" id="inv-qty" inputmode="numeric" value="${qty}" aria-label="수량"><button class="icon-btn" data-act="inv-qty" data-d="1" aria-label="하나 더하기">+</button>
       <button class="chip small" data-act="inv-max">최대 ${fmt(max)}</button></span></div>
+    ${side === "buy" ? (() => { // 몇 주 살지 모를 때: 내 성향 비율로 주식에 쓸 돈과 이 종목만 살 때의 주 수 (사용성 테스트 문제 3)
+      const room = Math.max(0, invTotal() * myMix().mix.주식 / 100 - invGroups().주식);
+      return `<p class="hint" style="margin:0">${room >= Q.v ? `내 성향 비율이면 주식에 약 <b>${invMan(room)}</b> · 이 종목만 사면 약 <b class="num">${fmt(Math.floor(room / Q.v))}주</b>` : "내 성향 비율만큼 주식을 이미 담았어요"}</p>`;
+    })() : ""}
     <p class="hint" style="margin:0;padding:10px 12px;border-radius:12px;background:var(--soft)">지금 주문하면 <b>${orderWhen(fd)}</b>로 체결돼요. 그 종가는 다음 거래일 오후에 들어오고, 체결 전에는 취소할 수 있어요. 아래 금액은 위 참고 값으로 계산한 예상이에요.</p>
     <div class="r"><span class="hint">${side === "buy" ? "예상 필요한 돈 · 남는 현금" : "예상 받는 돈"}</span><span class="num" id="inv-cost">${side === "buy" ? `${won(qty * Q.v)} · ${won(Math.max(0, inv.cash - qty * Q.v))}` : won(qty * Q.v)}</span></div>
     ${side === "buy" ? `<div><b>왜 사나요?</b> <span class="hint">안 골라도 돼요</span>
@@ -5663,7 +5675,7 @@ const TUT = [
   { id: "learn", tab: "learn", label: "경제 공부", title: "퀴즈 한 문제 풀기",
     say: "<b>경제 공부</b> 탭에서는 퀴즈로 경제를 익혀요. 처음엔 공부 방법을 고르고, <b>문제 하나만</b> 풀어 보세요. 틀려도 괜찮아요!" },
   { id: "ledger", tab: "ledger", label: "내 돈", title: "가계부 한 줄 기록하기",
-    say: "<b>내 돈</b> 탭은 가계부와 자산관리예요. 오늘 쓴 돈을 <b>하나만 기록</b>해 보세요. 연습으로 적은 건 나중에 지워도 돼요.",
+    say: "<b>내 돈</b> 탭은 가계부와 자산관리예요. 오늘 쓴 돈을 <b>하나만 기록</b>해 보세요. 연습으로 적은 건 나중에 지워도 돼요. <b>안 쓸 것 같은 탭은 네 가지를 다 써 본 뒤 없앨 수 있어요.</b>",
     btn: ["nav", "ledger|m-quick", "직접 입력 열기"] },
   { id: "invest", tab: "invest", label: "모의투자", title: "가상 돈으로 한 번 사기",
     say: "<b>모의투자</b>는 실제 종목·실제 가격으로 가상 1,000만 원을 굴려요. 주식 1주를 사거나 채권·예금을 담아 보세요. 진짜 돈은 안 들어요!" },
@@ -5865,6 +5877,7 @@ document.addEventListener("click", async (e) => {
     case "qp-back": if (ui.qpPushed) { ui.qpPushed = false; history.back(); } else go("#learn"); break;
     case "badges-open": if (el.dataset.jump) { ui.q = ""; ui.searchOpen = false; } openModal("badges"); break;
     case "notes-open": if (el.dataset.jump) { ui.q = ""; ui.searchOpen = false; } openModal("notes"); break;
+    case "home-quick": { const hard = el.dataset.v === "exam"; if (!hard && !learnMode()) { learnState.mode = "basic"; saveLearn(); } const qs = pickQuick(hard ? "exam" : learnMode()); if (!qs.length) { toast("풀 수 있는 문제가 없어요"); break; } openQuizPage("quick", { qs, i: 0, ok: 0, combo: 0, xp: 0, bonus: 0, res: [], picked: null }); break; }
     case "qq-start": { const qs = pickQuick(); if (!qs.length) { toast("풀 수 있는 문제가 없어요"); break; } openQuizPage("quick", { qs, i: 0, ok: 0, combo: 0, xp: 0, bonus: 0, res: [], picked: null }); break; }
     case "qq-answer": {
       const m = ui.qp; if (!m || m.picked) break;
