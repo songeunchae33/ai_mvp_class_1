@@ -520,6 +520,7 @@ async function loadAll(manual = false) {
   ];
   if (!data.calendar.length) jobs.push(getJson("/data/calendar.json").then((j) => (data.calendar = j.events || [])).catch(() => {}));
   if (!data.learn) jobs.push(getJson("/data/learn.json").then((j) => (data.learn = withBasics(j))).catch(() => {}));
+  if (!data.deepLoaded) jobs.push(getJson("/data/deep.json").then((j) => { addDailyDeep(j); data.deepLoaded = true; }).catch(() => {}));
   jobs.push(loadBenefits());
   if (!data.rates) jobs.push(getJson("/api/rates").then((j) => (data.rates = j)).catch(() => {}));
   await Promise.all(jobs);
@@ -843,7 +844,7 @@ function qa(c, lv) { return learnState.answers[`${c.id}:${lv}`]; }
 function curLv(c) { const n = quizzesOf(c).length; let lv = 0; while (lv < n && qa(c, lv)?.ok) lv++; return lv; }
 function mastered(c) { return curLv(c) >= quizzesOf(c).length; }
 function isWrong(c) { const a = qa(c, curLv(c)); return !!a && !a.ok; }
-function conceptById(id) { ensureCustom(); return data.learn?.concepts.find((x) => x.id === id); }
+function conceptById(id) { ensureCustom(); return data.learn?.concepts.find((x) => x.id === id) || DEEPS.find((x) => x.id === id); }
 // ── 주제별 공부: 추천 주제(learn.json topics, cat = "t-" + id)와 '기타'로 직접 적어 루미(AI)가 만든 주제(learnState.custom, cat = 주제 id) ──
 const TOPIC_DAY = 2; // 직접 입력 주제는 하루 2개까지 만든다
 function ensureCustom() {
@@ -1152,11 +1153,11 @@ function islandConcepts(catId, n) { return stageConcepts(catId).filter((c) => c.
 function islandDone(catId, n) { const l = islandConcepts(catId, n); return l.length > 0 && l.every(mastered); }
 function islandOpen(catId, n) { for (let k = 1; k < n; k++) if (!islandDone(catId, k)) return false; return true; }
 // 빠른 퀴즈 5문제: 열린 개념의 지금 단계에서 무작위로 (틀린 것 먼저)
-function pickQuick(mode = learnMode()) {
+function pickQuick() {
   const L = data.learn;
   const cand = [];
   // 경제 기초면 경제 기초 문제에서만 (요즘 화제 문제 먼저)
-  if (mode !== "exam") {
+  if (learnMode() !== "exam") {
     const hot = new Set(hotEvents().map(basicFor).filter(Boolean).map((c) => c.id));
     const pool = basicList();
     const out = pool.filter((c) => !mastered(c)).map((c) => ({ id: c.id, lv: 0, w: (isWrong(c) ? 0 : 2) + (hot.has(c.id) ? 0 : 1) + Math.random() }))
@@ -1201,15 +1202,24 @@ function modalConcept(m) {
   const c = conceptById(m.id);
   if (!c) return "";
   const done = mastered(c);
+  if (c.cat === "deep") {
+    // 경제 기초 심화: 같은 개념을 실제 경제 상황에 적용하는 문제. 해설에 현실 경제와 이어지는 개념까지
+    const base = conceptById(c.base), more = qa(c, 0) && base ? deepOf(base, c.id) : null;
+    return `<div class="sec-title" style="margin:0"><h2>${esc(c.term)}</h2><span class="tagc">심화 · 현실 경제</span></div>
+      ${base ? `<p class="hint" style="margin:0">「${esc(base.term)}」를 실제 경제 상황에 적용해 봐요</p>` : ""}
+      <div class="c-quiz">${quizBox(c, 0, false)}</div>
+      <div class="inline"><button class="btn ghost" data-act="qp-back" style="flex:1">돌아가기</button>${more ? `<button class="btn" data-act="concept-open" data-id="${more.id}" style="flex:2">심화 한 문제 더 ›</button>` : ""}</div>`;
+  }
   if (c.cat === "basic") {
     // 경제 기초: 이 문제와 이어진 요즘 화제를 위에 보여주고, 다음은 아직 안 푼 다른 화제 문제
     const ev = hotEvents().find((e) => basicFor(e)?.id === c.id || c.words.includes(e.word));
     const next = hotEvents().map(basicFor).find((x) => x && x.id !== c.id && !mastered(x)) || basicList().find((x) => x.id !== c.id && !mastered(x));
-    const ans = qa(c, 0);
+    const ans = qa(c, 0), deep = deepOf(c);
     return `<div class="sec-title" style="margin:0"><h2>${esc(c.term)}</h2><span class="tagc">경제 기초</span></div>
       ${ev ? `<p class="hint" style="margin:0">요즘 화제 · ${esc(ev.title)}</p>` : ""}
       <div class="c-quiz">${quizBox(c, 0, false)}</div>
       ${newsBlock(c)}
+      ${ans?.ok && deep ? `<button class="btn ghost block" data-act="concept-open" data-id="${deep.id}">같은 화제 심화 문제 풀기 ›</button>` : ""}
       ${ans && next ? `<p class="hint" style="margin:0">다음 문제는 다른 화제예요 · <b>${esc(next.term)}</b></p>` : ""}
       <div class="inline">${ans ? `<button class="btn ghost" data-act="qp-back" style="flex:1">공부로</button>${next ? `<button class="btn" data-act="concept-open" data-id="${next.id}" style="flex:2">다음 문제 ›</button>` : ""}`
         : `<button class="btn ghost" data-act="note-toggle" data-id="${c.id}" style="flex:1">${learnState.notes[c.id] ? "★ 노트에서 빼기" : "☆ 노트에 담기"}</button><button class="btn ghost" data-act="qp-back" style="flex:1">공부로</button>`}</div>`;
@@ -1272,7 +1282,7 @@ function viewQuizPage() {
     ${body ? `<section class="card form qpage">${body}</section>` : `<section class="card"><p class="hint" style="margin:0 0 10px">풀던 문제가 없어요. 공부에서 문제를 골라 주세요.</p><button class="btn" data-act="go-learn">공부로 가기</button></section>`}
   </main>`;
 }
-function catName(id) { return id === "basic" ? "경제 기초" : data.learn?.categories.find((c) => c.id === id)?.name || topicByCat(id)?.name || ""; }
+function catName(id) { return id === "basic" ? "경제 기초" : id === "deep" ? "경제 기초 심화" : data.learn?.categories.find((c) => c.id === id)?.name || topicByCat(id)?.name || ""; }
 
 // ── 경제 기초 퀴즈: 요즘 화제(정부 보도자료 TOP 5)의 낱말마다 쉬운 객관식 문제 ──
 // words: /api/trending 의 화제 낱말(event.word)이나 보도자료 제목에 이 말이 있으면 이 문제를 낸다. 정답은 보기 첫 번째로 적고, 화면에서는 자리를 돌린다
@@ -1308,6 +1318,55 @@ const BASICS = BASIC_Q.map(([words, term, q, choices, ex], i) => {
   const r = i % 4, rot = [...choices.slice(r), ...choices.slice(0, r)]; // 정답 자리를 돌린다
   return { id: "basic-" + (i + 1), cat: "basic", words, term, quiz: { type: "mc", q, choices: rot, a: (choices.length - r) % choices.length, ex } };
 });
+// 경제 기초 심화: BASIC_Q와 같은 순서(basic-1~26)로, 같은 개념을 실제 경제 상황에 적용하는 더 어려운 문제. 정답은 보기 첫 번째로 적고 화면에서는 자리를 돌린다
+// 해설은 정답 이유 + 현실 경제에서 어떻게 이어지는지(개념)까지 알려준다. 홈 오늘의 퀴즈·경제 기초 문제를 맞히면 「같은 화제 심화 문제」로 연다
+const BASIC_DEEP = [
+  ["변동금리로 전세대출을 받은 사회초년생이 있어요. 한국은행이 기준금리를 올리면 이 사람에게 생길 수 있는 일은?", ["몇 달 뒤 대출 금리가 다시 정해질 때 매달 내는 이자가 늘어난다", "이미 받은 대출이라 이자는 만기까지 그대로다", "전세 보증금이 자동으로 늘어난다", "예금 이자는 내려가고 대출 이자만 오른다"], "변동금리 대출은 코픽스 같은 기준에 맞춰 3·6개월마다 금리를 다시 정해요. 기준금리가 오르면 은행이 돈을 구하는 비용이 올라 대출 이자도 따라 올라요. 고정금리는 정한 기간 동안 그대로라, 금리가 오를 것 같을 때는 고정금리를 고르는 사람이 늘어요."],
+  ["월급이 1년 동안 3% 올랐는데 물가는 5% 올랐어요. 이 사람의 '실질임금'은 어떻게 됐을까요?", ["약 2% 줄었다", "3% 늘었다", "8% 늘었다", "변하지 않았다"], "실질임금은 월급으로 실제 살 수 있는 양이에요. 대략 '임금 상승률 − 물가 상승률'로 보면 3% − 5% = 약 −2%예요. 월급 숫자는 늘었어도 장바구니는 가벼워진 거라, 뉴스에서 '실질임금 감소'라고 해요."],
+  ["원/달러 환율이 크게 오를 때(원화 약세) 이득을 보기 쉬운 쪽은?", ["물건을 해외에 팔아 달러로 버는 수출 기업", "원유·부품을 달러로 사 오는 수입 기업", "미국 여행을 앞둔 대학생", "달러로 등록금을 내는 유학생 가족"], "환율이 1,300원에서 1,400원이 되면 1달러를 벌어 바꿀 때 100원을 더 받아요. 그래서 수출 기업의 원화 매출과 이익이 커질 수 있어요. 반대로 달러로 사 오는 쪽은 부담이 커지고, 수입 물가가 올라 물가 전체를 밀어 올리기도 해요."],
+  ["반도체 수출이 크게 늘었는데 동네 식당·옷가게 매출은 여전히 안 좋다는 뉴스가 나왔어요. 가장 알맞은 설명은?", ["수출 호황의 이익이 일부 업종에 몰리고, 가계 소비(내수)는 아직 약해서", "수출이 늘면 내수는 반드시 줄어서", "식당은 경제 통계에 들어가지 않아서", "반도체 기업이 식당 손님을 빼앗아서"], "수출이 늘면 경제성장률은 좋아지지만 그 효과는 특정 업종·기업에 먼저 쏠려요. 월급·일자리로 퍼져 소비가 살아나기까지는 시간이 걸리고, 금리가 높으면 가계가 지갑을 덜 열어요. 그래서 '수출은 좋은데 체감 경기는 차갑다'는 말이 나와요."],
+  ["유가가 크게 올라 원유 수입액이 늘었고, 수출액은 그대로예요. 무역수지는 어떻게 될까요?", ["흑자가 줄거나 적자로 바뀔 수 있다", "흑자가 커진다", "변하지 않는다", "무역수지는 원유와 상관이 없다"], "무역수지 = 수출액 − 수입액이에요. 우리나라는 원유를 거의 다 수입해서, 유가가 오르면 같은 양을 사도 수입액이 커져요. 수출이 그대로면 흑자가 줄고 심하면 적자가 돼요. 그래서 유가가 뛸 때 무역적자 뉴스가 자주 나와요."],
+  ["미국이 수입 자동차에 관세를 올리자, 한국 자동차 회사가 미국 현지 공장 생산을 늘리겠다고 했어요. 그 까닭은?", ["미국 안에서 만들면 수입품이 아니라서 그 관세를 피할 수 있어서", "미국 공장은 세금을 전혀 내지 않아서", "관세가 오르면 한국에서 차를 만들 수 없게 돼서", "환율이 미국 공장에만 적용돼서"], "관세는 국경을 넘어 들어오는 물건에 붙어요. 현지에서 생산하면 관세 부담을 줄일 수 있지만, 국내 공장 일감·일자리가 줄 수 있다는 걱정도 함께 나와요. 관세 뉴스가 기업 투자·고용 뉴스로 이어지는 까닭이에요."],
+  ["FTA를 맺은 나라에서 들어온 물건이라도, 관세 혜택을 받으려면 꼭 필요한 것은?", ["그 나라에서 만들어졌다는 원산지 증명", "두 나라 대통령의 서명", "물건값이 일정 금액 이상일 것", "달러로만 결제할 것"], "FTA 관세 혜택은 '그 나라에서 만든 물건'에만 줘요. 다른 나라 제품이 FTA 상대국을 거쳐 돌아 들어오는 것을 막으려고 원산지 규정을 둬요. 그래서 수출 기업은 원산지 증명을 갖춰야 낮은 관세를 받을 수 있어요."],
+  ["AI 서버에 쓰는 HBM(고대역폭 메모리)이 주목받는 까닭으로 알맞은 것은?", ["메모리를 여러 층으로 쌓아 데이터를 한꺼번에 빠르게 주고받을 수 있어서", "전기 없이 작동해서", "가장 값싼 반도체라서", "스마트폰에만 들어가서"], "AI 계산칩(GPU)은 데이터를 아주 빨리 받아야 해요. HBM은 D램을 수직으로 쌓아 한 번에 많은 데이터를 보내서 AI 서버에 꼭 필요해요. 일반 D램보다 비싸서 우리 반도체 기업의 이익과 수출 금액을 크게 끌어올려요."],
+  ["AI로 생산성이 오르면 경제 전체에 기대하는 효과로 가장 알맞은 것은?", ["같은 인력으로 더 많이 만들어 물가 부담 없이 성장할 여지가 커진다", "모든 일자리가 바로 사라진다", "기업 이익이 반드시 줄어든다", "금리가 자동으로 0이 된다"], "생산성이 오르면 비용이 덜 들어 값을 크게 올리지 않고도 더 많이 만들 수 있어요. 그래서 '물가를 자극하지 않는 성장'의 열쇠로 봐요. 다만 일부 일은 AI로 바뀌어서, 새 기술을 배우는 재교육이 함께 이야기돼요."],
+  ["전기차·데이터센터가 늘면서 '전력 수요가 늘어난다'는 뉴스가 많아요. 이와 함께 투자가 늘 것으로 볼 수 있는 분야는?", ["발전소·송전망(전기를 보내는 선)·변압기", "필름 카메라", "종이 신문 인쇄", "공중전화"], "전기를 쓰는 곳이 늘면 전기를 만들고(발전) 보내는(송전망·변압기) 설비가 더 필요해요. 그래서 전력 설비 기업 주문과 정부 송전망 계획이 함께 뉴스에 나와요. 탄소를 줄이려면 그 전기를 재생에너지·원전처럼 탄소가 적은 방식으로 만들어야 한다는 과제도 따라와요."],
+  ["국제 유가가 오르면 몇 주 뒤 주유소 기름값이, 몇 달 뒤 소비자물가가 오르는 경우가 많아요. 시차가 생기는 까닭은?", ["원유를 들여와 정제·유통하는 데 시간이 걸리고, 운송비·원재료비 인상이 물건값에 천천히 퍼져서", "정부가 일부러 늦게 발표해서", "유가와 물가는 상관이 없어서", "주유소가 한 달에 한 번만 값을 바꿔서"], "원유는 배로 들여와 정제한 뒤 팔기까지 시간이 걸려요. 또 기름값이 오르면 택배·항공·플라스틱 원료 값이 차례로 오르며 여러 물건값에 퍼져요. 그래서 유가 뉴스는 '몇 달 뒤 물가'를 미리 보는 신호로 쓰여요."],
+  ["새 아파트 분양가가 주변 집값보다 많이 싸면 청약 경쟁률이 크게 높아지는 까닭은?", ["당첨되면 시세보다 싸게 집을 사는 셈이라 차익을 기대하는 사람이 몰려서", "분양가가 싸면 집이 작아서", "경쟁률은 정부가 정해서", "청약은 먼저 온 순서로만 뽑아서"], "분양가가 주변 시세보다 낮으면 당첨만 돼도 이익(시세 차익)을 기대할 수 있어 신청이 몰려요. 그래서 분양가를 묶은 지역은 경쟁률이 높고 '로또 청약'이라는 말도 나와요. 반대로 분양가가 시세보다 높으면 미분양이 생기기도 해요."],
+  ["집값이 떨어져 '집값보다 전세 보증금이 더 큰' 상황이 되면 생길 수 있는 위험은?", ["집주인이 집을 팔아도 보증금을 다 돌려주기 어려워진다(깡통전세)", "세입자가 월세를 더 받게 된다", "보증금이 자동으로 두 배가 된다", "집주인이 세금을 안 내도 된다"], "전세 보증금은 사실상 세입자가 집주인에게 빌려준 돈이에요. 집값이 보증금보다 낮아지면 집을 팔아도 다 못 돌려줄 수 있어요. 그래서 전세보증금 반환보증에 들고, 계약 전 집값 대비 보증금 비율(전세가율)과 등기부의 빚을 확인하는 게 중요해요."],
+  ["취업을 포기하고 구직 활동을 그만둔 사람이 늘면 실업률은 어떻게 보일 수 있을까요?", ["실업자에서 빠져 실업률이 오히려 낮아 보일 수 있다", "실업률이 크게 오른다", "실업률 계산과 상관없다", "고용률이 올라간다"], "실업자는 '일자리를 찾는데 못 구한 사람'만 세요. 구직을 포기하면 경제활동인구에서 빠져 실업률이 내려가 보일 수 있어요. 그래서 고용률(일하는 사람 비율)이나 '쉬었음' 인구를 함께 봐야 진짜 일자리 사정을 알 수 있어요."],
+  ["최저임금이 크게 오를 때 함께 나오는 걱정으로 알맞은 것은?", ["작은 가게가 인건비 부담으로 직원 수나 근무 시간을 줄일 수 있다", "모든 물건값이 내려간다", "대기업 월급이 깎인다", "실업률 통계가 사라진다"], "최저임금이 오르면 일하는 사람의 소득은 늘지만, 인건비 비중이 큰 소상공인은 부담이 커져요. 그래서 고용을 줄이거나 키오스크로 바꾸는 곳이 생길 수 있어요. 소득이 느는 효과와 일자리가 줄 걱정을 함께 따지는 게 최저임금 논쟁의 핵심이에요."],
+  ["정부가 소상공인 대출 이자의 일부를 대신 내주는 '이차보전'을 하는 까닭으로 알맞은 것은?", ["금리가 높을 때 이자 부담을 줄여 폐업을 막으려고", "은행 이자를 0으로 만들려고", "대출을 받지 못하게 하려고", "세금을 더 걷으려고"], "이차보전은 은행 대출 이자 중 일부를 정부가 대신 내줘요. 금리가 높은 시기엔 작은 가게의 이자 부담이 커져 버티기 어려우니, 나랏돈으로 부담을 덜어 줘요. 대신 예산이 들어서 누구에게 얼마나 줄지 기준이 중요해요."],
+  ["정부가 추경 재원이 모자라 국채를 더 발행하면 채권시장에서 생길 수 있는 일은?", ["국채 물량이 늘어 국채 금리가 오를 수 있다", "국채 금리가 반드시 0이 된다", "주식시장이 문을 닫는다", "환율이 법으로 고정된다"], "국채를 많이 찍으면 사려는 사람보다 파는 물량이 많아져 값이 내려가고, 금리(수익률)는 올라요. 국채 금리가 오르면 대출 금리 같은 시장 금리도 따라 오를 수 있어요. 그래서 추경 규모와 재원(국채냐, 남은 돈이냐)이 함께 뉴스가 돼요."],
+  ["연봉이 같은 두 사람 중, 체크카드·현금영수증을 많이 쓴 사람이 신용카드만 쓴 사람보다 연말정산에서 유리할 수 있는 까닭은?", ["체크카드·현금영수증 사용분의 소득공제율이 신용카드보다 높아서", "체크카드는 세금이 붙지 않아서", "신용카드는 소득공제가 전혀 없어서", "현금은 쓴 만큼 그대로 돌려줘서"], "카드 소득공제는 총급여의 25%를 넘게 쓴 금액부터 적용돼요. 넘은 부분에서 신용카드는 15%, 체크카드·현금영수증은 30%를 공제해요. 그래서 '기본 사용액은 신용카드, 넘는 부분은 체크카드'라는 팁이 나와요."],
+  ["외국인 투자자가 한국 주식을 대규모로 파는 날, 원/달러 환율이 함께 오르는 경우가 많아요. 왜 그럴까요?", ["판 주식 대금(원화)을 달러로 바꿔 나가면서 달러를 사려는 수요가 늘어서", "코스피가 환율을 정해서", "외국인은 원화를 받을 수 없어서", "주가와 환율은 늘 반대로 움직이도록 법으로 정해져서"], "외국인은 주식을 판 원화를 달러로 바꿔 가져가요. 달러를 사려는 수요가 늘면 달러값(환율)이 올라요. 그래서 '외국인 순매도 → 코스피 하락 + 환율 상승'이 같이 나오는 날이 많고, 반대로 외국인이 사들이면 환율이 내려가기도 해요."],
+  ["주가가 1만 원인 회사가 1주에 500원을 배당하면 '배당수익률'은 얼마일까요?", ["5%", "0.5%", "50%", "500%"], "배당수익률 = 1주 배당금 ÷ 주가 × 100 = 500 ÷ 10,000 × 100 = 5%예요. 예금 금리와 비교해 배당주가 매력적인지 따질 때 써요. '밸류업' 정책은 회사들이 배당·자사주 소각을 늘려 주주에게 더 돌려주도록 이끄는 정책이에요."],
+  ["국민연금 개혁에서 '보험료율은 올리고, 받는 비율(소득대체율)은 조금만 올린다'는 방향이 나온 까닭은?", ["기금이 바닥나는 때를 늦추려면 들어오는 돈을 더 늘려야 해서", "연금을 없애려고", "청년만 연금을 받게 하려고", "보험료율을 올리면 연금을 덜 받아서"], "고령화로 받는 사람이 빨리 늘면 쌓아 둔 기금이 줄어 언젠가 바닥날 수 있어요. 들어오는 돈(보험료)을 올리고 받는 돈 인상은 작게 해 바닥나는 때를 늦추려는 거예요. 젊은 세대는 '더 내고 덜 받는다'는 걱정이 있어, 세대 간 공평함이 개혁의 핵심 쟁점이에요."],
+  ["달러 스테이블코인 발행사가 받은 돈을 주로 현금·미국 단기 국채로 들고 있는 까닭은?", ["언제든 1코인 = 1달러로 돌려줄 수 있게 안전하고 바로 현금이 되는 자산을 쥐려고", "국채 값이 매일 두 배가 돼서", "코인 값을 마음대로 올리려고", "미국 정부가 코인을 대신 발행해서"], "스테이블코인의 값이 1달러로 유지되려면 '언제든 돌려받을 수 있다'는 믿음이 있어야 해요. 그래서 현금·단기 국채처럼 안전하고 쉽게 팔 수 있는 자산을 준비금으로 둬요. 준비금이 모자라거나 위험한 자산이면 사람들이 한꺼번에 돈을 빼며 값이 무너질 수 있어서, 나라마다 발행 규칙을 만들고 있어요."],
+  ["해외여행 가는 한국인이 한국에 오는 외국인 관광객보다 훨씬 많이 쓰면, 국제수지의 '여행수지'는 어떻게 될까요?", ["적자가 된다(나가는 돈이 더 많다)", "흑자가 된다", "여행은 국제수지와 상관없다", "무역수지에만 잡힌다"], "여행수지 = 외국인이 한국에서 쓴 돈 − 한국인이 해외에서 쓴 돈이에요. 우리나라는 오랫동안 여행수지 적자였어요. 그래서 외국인 관광객을 늘리는 정책은 서비스수지를 개선하고 지역 상권에 돈이 돌게 하려는 목적이 있어요."],
+  ["배터리 원료 같은 핵심 광물을 한 나라에서 대부분 수입할 때, 정부가 '공급망 다변화'를 추진하는 까닭은?", ["그 나라가 수출을 막으면 생산 전체가 멈출 수 있어서", "광물 값을 법으로 고정하려고", "수입을 아예 없애려고", "환율을 내리려고"], "한 나라에 기대면 그 나라의 수출 통제나 분쟁 한 번에 배터리·반도체 생산이 막힐 수 있어요. 그래서 여러 나라로 수입처를 나누고, 비축을 늘리고, 재활용을 키워요. 비용은 조금 더 들어도 '멈추지 않는 것'의 가치를 더 크게 보는 거예요."],
+  ["원/달러 환율이 오르면(원화 약세) 김·라면 같은 K-푸드 수출 기업에 생기는 일로 알맞은 것은?", ["해외 가격을 그대로 둬도 원화로 바꾼 수입이 늘거나, 값을 낮춰 더 잘 팔 수 있다", "해외에서 팔 수 없게 된다", "수출 금액이 반드시 줄어든다", "관세가 자동으로 없어진다"], "달러로 받은 돈을 원화로 바꿀 때 더 많이 받으니 이익이 커지거나, 그만큼 값을 낮춰 경쟁력을 높일 수 있어요. 다만 원재료를 수입해 만든다면 원재료값도 함께 올라 효과가 줄어요. 환율 하나로 수출 기업 이익이 흔들리는 까닭이에요."],
+  ["금리가 높고 대출이 많은 가계가 많을수록 내수(소비)가 약해지기 쉬운 까닭은?", ["월급에서 이자로 나가는 돈이 커져 쓸 수 있는 돈이 줄어서", "이자는 소비로 셈해져서", "대출이 많으면 월급이 자동으로 줄어서", "금리가 높으면 물건이 사라져서"], "대출 이자는 매달 꼭 나가는 돈이라, 금리가 오르면 외식·쇼핑에 쓸 돈이 줄어요. 우리나라는 가계부채가 많아 이 효과가 커요. 그래서 '금리 인하 → 이자 부담 감소 → 소비 회복'을 기대하는 뉴스가 자주 나와요."],
+];
+const DEEPS = BASIC_DEEP.map(([q, choices, ex], i) => {
+  const r = (i + 1) % 4, rot = [...choices.slice(r), ...choices.slice(0, r)]; // 정답 자리를 돌린다 (쉬운 문제와 다른 자리)
+  return { id: "deep-basic-" + (i + 1), base: "basic-" + (i + 1), cat: "deep", term: BASIC_Q[i][1] + " 심화", quiz: { type: "mc", q, choices: rot, a: (choices.length - r) % choices.length, ex } };
+});
+// 날마다 새로 만든 심화 문제(data/deep.json, 하루 5문제씩 저장소에 쌓임)를 DEEPS 뒤에 붙인다. 형식: { items: [{ id, date, base, q, choices(정답 먼저 4개), ex }] }
+function addDailyDeep(j) {
+  for (const it of j?.items || []) {
+    if (!it?.id || DEEPS.some((d) => d.id === "deep-" + it.id) || !/^basic-\d+$/.test(it.base) || !Array.isArray(it.choices) || it.choices.length !== 4) continue;
+    const base = BASICS.find((b) => b.id === it.base);
+    if (!base) continue;
+    const r = [...it.id].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 4, rot = [...it.choices.slice(r), ...it.choices.slice(0, r)];
+    DEEPS.push({ id: "deep-" + it.id, base: it.base, cat: "deep", term: base.term + " 심화", date: it.date, quiz: { type: "mc", q: String(it.q), choices: rot.map(String), a: (4 - r) % 4, ex: String(it.ex || "") } });
+  }
+}
+// 같은 화제의 심화 문제 중 아직 안 푼 것 먼저 (기본 26문제 → 날마다 쌓인 문제 순서). 다 풀었으면 가장 최근 것
+function deepOf(c, skip) {
+  const list = c ? DEEPS.filter((d) => d.base === c.id && d.id !== skip) : [];
+  return list.find((d) => !qa(d, 0)) || (skip ? null : list[list.length - 1]);
+}
 function withBasics(j) { if (j && !j.concepts.some((c) => c.cat === "basic")) j.concepts.push(...BASICS.map((b) => ({ ...b }))); data.learn = j; ensureCustom(); return j; }
 function basicList() { return (data.learn?.concepts || []).filter((c) => c.cat === "basic"); }
 function hotEvents() { return data.trending?.available ? data.trending.events || [] : []; }
@@ -1376,18 +1435,15 @@ function homeBlocks() {
 
   const tq = todayQuiz();
   // 오늘의 퀴즈(요즘 화제에 이어지는 경제 기초 문제). + 를 누르면 경제 공부 탭으로
-  // 오늘의 퀴즈를 푼 뒤 다음 퀴즈로 바로 (경제 공부의 목적 고르기를 몰라도 되게, 사용성 테스트 문제 2)
-  const homeQuickBtn = `<button class="btn block" data-act="home-quick">다음 퀴즈 5문제 풀기 ›</button>`;
-  // 맞혔으면 더 어려운 문제로 (시험 공부 문제 5개, 경제 공부의 공부 방법은 그대로): 사용성 테스트 문제 14 "퀴즈가 너무 쉬움"
-  const homeHardBtn = `<button class="link-btn" data-act="home-quick" data-v="exam" style="align-self:center">더 어려운 문제 풀기 (시험 공부) ›</button>`;
+  // 오늘의 퀴즈를 맞히면 같은 개념의 더 어려운 심화 문제로 (현실 경제와 이어지는 문제): 사용성 테스트 문제 14 "퀴즈가 너무 쉬움"
+  const tqDeep = tq && qa(tq.c, tq.lv)?.ok ? deepOf(tq.c) : null;
   const quizBlock = todayQuizShown(tq) ? `<section class="quiz" id="h-quiz">
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">${quizLabel(tq.c)} · ${esc(catName(tq.c.cat))}</span><span class="qplus">+ 전체</span></button>
       ${learnState.today?.hot && learnState.today.word ? `<p class="hint" style="margin:0">요즘 화제 · ${esc(learnState.today.word)}</p>` : ""}
       ${quizBox(tq.c, tq.lv, true, true, true)}
-      ${qa(tq.c, tq.lv) ? homeQuickBtn + (qa(tq.c, tq.lv).ok ? homeHardBtn : "") : ""}
+      ${tqDeep ? `<button class="btn block" data-act="concept-open" data-id="${tqDeep.id}">같은 화제 심화 문제 풀기 ›</button>` : ""}
     </section>` : `<section class="quiz" id="h-quiz">
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">경제 공부 · 요즘 화제 퀴즈 · 미션</span><span class="qplus">+</span></button>
-      ${homeQuickBtn}
     </section>`;
 
   const nq = nextQuestion();
@@ -3466,7 +3522,7 @@ function viewLearn() {
   if (!mode) return `${learnHead()}
   <main class="scroll">
     ${lvCard}
-    ${lumiSays("어떤 공부를 할까요? 두 공부의 경험치는 하나로 함께 쌓이고, 고른 건 위에서 언제든 바꿀 수 있어요.", "lookup", "flat")}
+    ${lumiSays("여기서 <b>경제 기초 / 시험 공부</b> 목적 중 하나를 골라 다양한 퀴즈를 풀어 봐요! 고른 건 위에서 언제든 바꿀 수 있어요.", "lookup", "flat")}
     <button class="card mode-pick" data-act="learn-mode" data-v="basic"><b>경제 기초 정보 습득</b><span class="hint">반도체 수출·FTA처럼 요즘 화제 뉴스로 쉬운 경제 퀴즈를 풀어요.</span></button>
     <button class="card mode-pick" data-act="learn-mode" data-v="exam"><b>시험 공부 목적</b><span class="hint"><span style="color:var(--up);font-weight:700">대학 전공 수업 수준이에요. 처음이면 경제 기초를 골라요.</span> 국제금융·금융경제·베이지안 거시금융·투자운용사 수업 자료로 탈출 지도와 섬 문제를 풀고, ETF·연말정산·청약 같은 주제나 직접 고른 주제도 공부해요.</span></button>
     ${hotBlock}
@@ -5877,7 +5933,6 @@ document.addEventListener("click", async (e) => {
     case "qp-back": if (ui.qpPushed) { ui.qpPushed = false; history.back(); } else go("#learn"); break;
     case "badges-open": if (el.dataset.jump) { ui.q = ""; ui.searchOpen = false; } openModal("badges"); break;
     case "notes-open": if (el.dataset.jump) { ui.q = ""; ui.searchOpen = false; } openModal("notes"); break;
-    case "home-quick": { const hard = el.dataset.v === "exam"; if (!hard && !learnMode()) { learnState.mode = "basic"; saveLearn(); } const qs = pickQuick(hard ? "exam" : learnMode()); if (!qs.length) { toast("풀 수 있는 문제가 없어요"); break; } openQuizPage("quick", { qs, i: 0, ok: 0, combo: 0, xp: 0, bonus: 0, res: [], picked: null }); break; }
     case "qq-start": { const qs = pickQuick(); if (!qs.length) { toast("풀 수 있는 문제가 없어요"); break; } openQuizPage("quick", { qs, i: 0, ok: 0, combo: 0, xp: 0, bonus: 0, res: [], picked: null }); break; }
     case "qq-answer": {
       const m = ui.qp; if (!m || m.picked) break;
