@@ -147,18 +147,18 @@ function newsTone(text) {
 async function kospiDaily(from) {
   if (process.env.ECOS_KEY) {
     try {
-      const url = `https://ecos.bok.or.kr/api/StatisticSearch/${encodeURIComponent(process.env.ECOS_KEY)}/json/kr/1/100/802Y001/D/${from}/${kstYmd(0)}/0001000`;
+      const url = `https://ecos.bok.or.kr/api/StatisticSearch/${encodeURIComponent(process.env.ECOS_KEY)}/json/kr/1/400/802Y001/D/${from}/${kstYmd(0)}/0001000`;
       const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
       const rows = ((r.ok ? await r.json() : {}).StatisticSearch?.row || []).map((x) => [x.TIME, num(x.DATA_VALUE)]).filter((x) => x[1] != null);
       if (rows.length) return rows.sort((a, b) => (a[0] < b[0] ? -1 : 1));
     } catch (e) { console.error("kospi ecos", e.message); }
   }
-  const items = await dataGo("GetMarketIndexInfoService_V2/getStockMarketIndex_V2", { idxNm: "코스피", beginBasDt: from, numOfRows: "100" });
+  const items = await dataGo("GetMarketIndexInfoService_V2/getStockMarketIndex_V2", { idxNm: "코스피", beginBasDt: from, numOfRows: "400" });
   return items.map((it) => [it.basDt, num(it.clpr)]).filter((x) => x[1] != null).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 // 한 종목의 날마다 [날짜, 시가, 종가] (오래된 날부터) + 종목 코드
 async function stockDaily(name, from) {
-  const items = await dataGo("GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2", { itmsNm: name, beginBasDt: from, numOfRows: "100" });
+  const items = await dataGo("GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2", { itmsNm: name, beginBasDt: from, numOfRows: "400" });
   const mine = items.filter((it) => it.itmsNm === name);
   return { code: mine[0]?.srtnCd || "", market: mine[0]?.mrktCtg || "", rows: mine.map((it) => [it.basDt, num(it.mkp), num(it.clpr)]).filter((r) => r[2] != null).sort((a, b) => (a[0] < b[0] ? -1 : 1)) };
 }
@@ -177,8 +177,8 @@ function sampleDaily(seed, from, base) {
 }
 
 async function realMarket(extraAll) {
-  const today = kstYmd(0), season = `${today.slice(0, 4)}-${today.slice(4, 6)}`;
-  const start = `${today.slice(0, 6)}01`, from = ymdAdd(start, -10); // 전날 대비를 알 수 있게 시즌 전 며칠도 받는다
+  const today = kstYmd(0), season = GAME;
+  const start = GAME_START, from = ymdAdd(start, -10); // 시즌 없이 이어서: 모의투자를 시작한 11월부터(전날 대비를 알 수 있게 그 전 며칠도)
   const sample = !process.env.DATA_GO_KR_KEY;
   const extra = extraAll.filter((n) => !n.startsWith(US_PREFIX)), usExtra = extraAll.filter((n) => n.startsWith(US_PREFIX)).map((n) => n.slice(US_PREFIX.length));
   const usP = usMarket(usExtra, from, start).catch((e) => { console.error("us", e.message); return null; });
@@ -193,7 +193,7 @@ async function realMarket(extraAll) {
   }
   if (!K.length) K = sampleDaily("코스피", from, 5000).map(([d, , c]) => [d, c]);
   for (const n of names) if (!series[n] && sample) series[n] = sampleDaily(n, from, 20000 + Math.round(seeded(n) * 200000));
-  // 비교 지수: 실제 코스피. 시즌 안의 날들(아직 없으면 시즌 전 마지막 날 하나)
+  // 비교 지수: 실제 코스피. 11월부터의 날들
   let index = K.filter((x) => x[0] >= start);
   if (!index.length) index = K.slice(-1);
   const sectorOf = Object.fromEntries(UNIVERSE.map(([n, s]) => [n, SECTORS[s].name]));
@@ -321,6 +321,12 @@ async function gameHints() {
 // POST /api/market?push=subscribe { endpoint } · ?push=unsubscribe { endpoint }
 // GET  /api/market?push=today     → 알림 문구 { title, body }
 
+// 시즌 없이 이어서 한다: 예전 한 달 시즌의 11월 자리(invest/2026-11 · invOrders/2026-11_ · privHold/2026-11_)를 계속 쓴다.
+// 12월 1~3일에 예전 규칙으로 새로 시작됐던 기록(OLD)은 되살릴 때(game=restore) 합치고, 그 주문 시각도 순위 계산에서 함께 본다.
+// app.js INV_GAME·INV_GAME_START와 같음
+const GAME = "2026-11", GAME_START = "20261101", OLD = ["2026-12"];
+// 퀴즈를 맞히면 투자금 +10만 원, 한국 날짜로 하루 50만 원까지 (app.js QUIZ_BONUS·QUIZ_BONUS_DAY와 같음)
+const QUIZ_BONUS = 100000, QUIZ_BONUS_DAY = 500000;
 const RATES_SV = { cma: 2.2, dep: 2.8, ktb3: 2.7, corp3: 3.3 }; // index.html RATES와 같은 게임 금리
 const RATE_NAMES = { cma: "CMA", dep: "정기예금 1년", ktb3: "국고채 3년", corp3: "회사채 3년" };
 // 로그인한 사람 확인: 휴대폰이 보낸 Firebase 로그인 표(ID token)를 Google에 물어 uid를 받는다
@@ -339,7 +345,7 @@ async function whoIs(req) { return (await whoIsFull(req))?.uid || null; }
 async function holdOf(req, uid) {
   const me = await whoIs(req);
   if (!me) return { status: 401, body: { error: "로그인이 필요해요" } };
-  const season = `${kstYmd(0).slice(0, 4)}-${kstYmd(0).slice(4, 6)}`;
+  const season = GAME;
   const mine = await fsReq(`investMeta/${me}`);
   if (fromFs(mine?.fields?.share) !== true) return { status: 403, body: { error: "내 투자 정보 공유에 동의하면 볼 수 있어요", need: "share" } };
   const doc = await fsReq(`privHold/${season}_${uid}`);
@@ -369,18 +375,18 @@ async function takeOrder(req) {
   if (!me) return { status: 401, body: { error: "로그인이 필요해요" } };
   const oid = String(req.body?.oid || ""), id = String(req.body?.id || "").slice(0, 40);
   if (!/^[a-z0-9]{6,20}$/.test(oid) || !id) return { status: 400, body: { error: "잘못된 주문이에요" } };
-  const today = kstYmd(0), season = `${today.slice(0, 4)}-${today.slice(4, 6)}`, path = `invOrders/${season}_${me}`;
+  const path = `invOrders/${GAME}_${me}`;
   const doc = await fsReq(path);
   let o = {}; try { o = JSON.parse(fromFs(doc?.fields?.o) || "{}"); } catch {}
-  if (Object.keys(o).length >= 400) return { status: 429, body: { error: "이번 시즌 주문이 너무 많아요" } };
+  if (Object.keys(o).length >= 5000) return { status: 429, body: { error: "주문이 너무 많아요" } };
   const at = o[oid] || Date.now();
   if (!o[oid]) { o[oid] = at; await fsSet(path, { o: JSON.stringify(o), at }); }
   return { status: 200, body: { ok: true, at, day: fillDay(id, at) } };
 }
 
-// 순위 다시 계산: 시즌의 모든 거래 기록을 공식 종가로 따라가며 검증
+// 순위 다시 계산: 처음부터의 모든 거래 기록을 공식 종가로 따라가며 검증
 async function settle(force, gap = 10 * 60e3) {
-  const today = kstYmd(0), season = `${today.slice(0, 4)}-${today.slice(4, 6)}`;
+  const season = GAME;
   const meta = await fsReq(`invest/${season}`);
   const last = fromFs(meta?.fields?.settledAt) || 0;
   if (!force && Date.now() - last < gap) return { season, skipped: true };
@@ -389,14 +395,18 @@ async function settle(force, gap = 10 * 60e3) {
   const metas = players.length ? await fsGetMany(players.map((p) => `investMeta/${p.id}`), ["share", "joined"]).catch(() => ({})) : {};
   for (const p of players) { const mt = metas[`investMeta/${p.id}`]; if (mt) { p.share = mt.share; p.joined = mt.joined; } }
   // 서버가 받은 주문 시각 (주문 체결 검사용)
-  const ords = players.length ? await fsGetMany(players.map((p) => `invOrders/${season}_${p.id}`), ["o"]).catch(() => ({})) : {};
-  for (const p of players) { try { p.orders = JSON.parse(ords[`invOrders/${season}_${p.id}`]?.o || "{}"); } catch { p.orders = {}; } }
+  const ordPaths = (id) => [season, ...OLD].map((sn) => `invOrders/${sn}_${id}`); // 12월 1~3일 주문 시각도 함께
+  const ords = players.length ? await fsGetMany(players.flatMap((p) => ordPaths(p.id)), ["o"]).catch(() => ({})) : {};
+  for (const p of players) {
+    p.orders = {};
+    for (const path of ordPaths(p.id)) { try { Object.assign(p.orders, JSON.parse(ords[path]?.o || "{}")); } catch {} }
+  }
   const logs = {}, names = new Set();
   for (const p of players) {
     try { logs[p.id] = JSON.parse(p.log || "[]"); } catch { logs[p.id] = []; }
     for (const t of logs[p.id]) if (t?.kind === "stock") names.add(String(t.id));
   }
-  const S = {}, from = ymdAdd(`${today.slice(0, 6)}01`, -10);
+  const S = {}, from = ymdAdd(GAME_START, -10);
   const kr = [...names].filter((n) => !n.startsWith(US_PREFIX)), us = [...names].filter((n) => n.startsWith(US_PREFIX)).map((n) => n.slice(US_PREFIX.length));
   await Promise.all([
     ...kr.slice(0, 80).map((n) => stockDaily(n, from).then((v) => (S[n] = v.rows)).catch(() => {})),
@@ -404,8 +414,8 @@ async function settle(force, gap = 10 * 60e3) {
   ]);
   const now = Date.now(), YEAR = 365 * 86400e3;
   for (const p of players) {
-    let cash = 10000000, bad = 0;
-    const qty = {}, lots = [];
+    let cash = 10000000, base = 10000000, bad = 0;
+    const qty = {}, lots = [], bday = {};
     for (const t of (logs[p.id] || []).filter((x) => x && x.at <= now + 60e3).sort((a, b) => a.at - b.at)) {
       if (t.kind === "stock") {
         const rows = S[t.id], d = kstDay(t.at), sat = t.oid ? p.orders?.[t.oid] : null;
@@ -422,6 +432,10 @@ async function settle(force, gap = 10 * 60e3) {
         if (!fair) { bad++; continue; }
         if (t.side === "buy") { if (t.qty * t.price > cash + 1) { bad++; continue; } cash -= t.qty * t.price; qty[t.id] = (qty[t.id] || 0) + t.qty; }
         else { if ((qty[t.id] || 0) < t.qty) { bad++; continue; } cash += t.qty * t.price; qty[t.id] -= t.qty; }
+      } else if (t.kind === "bonus") { // 퀴즈 투자금: 한 번에 10만 원까지, 한국 날짜로 하루 50만 원까지
+        const d = kstDay(t.at), amt = Math.round(Number(t.amt) || 0);
+        if (!(amt > 0) || amt > QUIZ_BONUS || (bday[d] || 0) + amt > QUIZ_BONUS_DAY) { bad++; continue; }
+        bday[d] = (bday[d] || 0) + amt; cash += amt; base += amt;
       } else if (t.kind === "rate" && RATES_SV[t.id]) {
         if (t.side === "buy") { if (!(t.amt > 0) || t.amt > cash + 1) { bad++; continue; } cash -= t.amt; lots.push({ id: t.id, amt: t.amt, at: t.at }); }
         else {
@@ -440,7 +454,7 @@ async function settle(force, gap = 10 * 60e3) {
     total = Math.round(total);
     const mix = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, total > 0 ? Math.round((v / total) * 100) : 0]));
     const share = p.share === true, joined = /^\d{4}-\d{2}-\d{2}$/.test(String(p.joined || "")) ? p.joined : null;
-    await fsSet(`invest/${season}/players/${p.id}`, { nick: String(p.nick || "익명").slice(0, 12), total, ret: Math.round((total / 1e7 - 1) * 10000) / 100, at: now, verified: true, bad, mix, share, joined });
+    await fsSet(`invest/${season}/players/${p.id}`, { nick: String(p.nick || "익명").slice(0, 12), total, base, ret: Math.round((total / base - 1) * 10000) / 100, at: now, verified: true, bad, mix, share, joined });
     // 보유 종목은 공유에 동의한 사람만, 순위표와 다른 곳(privHold)에 둔다. 읽을 때는 /api/market?game=hold 가 '둘 다 동의했는지' 확인한다
     if (share) {
       const hold = Object.entries(qty).filter(([, q]) => q > 0).map(([id, q]) => { const r = S[id]; return { id, name: id.startsWith(US_PREFIX) ? usName(id.slice(US_PREFIX.length)) : id, qty: q, value: Math.round(q * (r?.length ? r[r.length - 1][2] : 0)) }; })
@@ -507,7 +521,7 @@ export default async function handler(req, res) {
       const ran = fromFs((await fsReq("cronRun/daily"))?.fields?.at) || 0;
       if (Date.now() - ran < 20 * 3600e3) return res.status(200).json({ skipped: true });
       await fsSet("cronRun/daily", { at: Date.now() });
-      if (usReady()) { try { out.us = await usFill(usFs, ymdAdd(`${kstYmd(0).slice(0, 6)}01`, -10), 4); } catch (e) { out.us = { error: e.message.slice(0, 80) }; } }
+      if (usReady()) { try { out.us = await usFill(usFs, ymdAdd(GAME_START, -10), 4); } catch (e) { out.us = { error: e.message.slice(0, 80) }; } }
       try { out.settle = await settle(true); } catch (e) { out.settle = { error: e.message.slice(0, 80) }; }
       if (process.env.VAPID_PUBLIC && process.env.VAPID_PRIVATE) { try { out.push = await pushAll(); } catch (e) { out.push = { error: e.message.slice(0, 80) }; } }
     }
@@ -534,13 +548,29 @@ export default async function handler(req, res) {
     try {
       const me = await whoIs(req);
       if (!me) return res.status(401).json({ error: "로그인이 필요해요" });
-      const now = kstYmd(0), seasons = new Set([`${now.slice(0, 4)}-${now.slice(4, 6)}`]);
+      const now = kstYmd(0), seasons = new Set([GAME, ...OLD, `${now.slice(0, 4)}-${now.slice(4, 6)}`]);
       for (const d of await fsList("invest").catch(() => [])) if (/^\d{4}-\d{2}$/.test(d.id)) seasons.add(d.id);
       const paths = [`investMeta/${me}`];
       for (const sn of seasons) paths.push(`invest/${sn}/trades/${me}`, `invest/${sn}/players/${me}`, `invOrders/${sn}_${me}`, `privHold/${sn}_${me}`);
       await Promise.all(paths.map((x) => fsDel(x).catch(() => {})));
       return res.status(200).json({ ok: true, seasons: seasons.size });
     } catch (e) { console.error(e); return res.status(200).json({ error: "지우지 못했어요" }); }
+  }
+  // 되살리기: 예전 시즌 규칙으로 12월에 새로 시작된 휴대폰이 서버에 남은 11월·12월 거래 기록을 받아 이어 붙인다. 로그인 표로 본인 확인
+  if (req.query.game === "restore") {
+    res.setHeader("Cache-Control", "no-store");
+    if (!adminReady()) return res.status(200).json({ log: [] });
+    try {
+      const me = await whoIs(req);
+      if (!me) return res.status(401).json({ error: "로그인이 필요해요" });
+      if (!(await quota(req, "restore", 10, 60))) return res.status(429).json({ error: "잠시 후 다시 해 주세요" });
+      const paths = [GAME, ...OLD].map((sn) => `invest/${sn}/trades/${me}`);
+      const docs = await fsGetMany(paths, ["log"]);
+      const log = [];
+      for (const path of paths) { try { log.push(...JSON.parse(docs[path]?.log || "[]")); } catch {} }
+      for (const t of log) if (t?.kind === "stock" && String(t.id).startsWith(US_PREFIX)) t.name = usName(String(t.id).slice(US_PREFIX.length));
+      return res.status(200).json({ log: log.filter((t) => t && t.at).slice(0, 5000) });
+    } catch (e) { console.error(e); return res.status(200).json({ error: "기록을 불러오지 못했어요" }); }
   }
   if (req.query.game === "order") {
     if (req.method !== "POST") return res.status(400).json({ error: "잘못된 요청이에요" });

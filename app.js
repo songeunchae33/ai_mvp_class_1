@@ -1076,6 +1076,7 @@ function scoreAdd(ok) {
   const d = dayKey(Date.now()), S = (learnState.scores = learnState.scores || {});
   const [o, n] = S[d] || [0, 0];
   S[d] = [o + (ok ? 1 : 0), n + 1];
+  if (ok) { const m = invQuizBonus(); if (m) setTimeout(() => toast(m), 1400); } // 맞히면 모의투자 투자금 (하루 50만 원까지)
   const keys = Object.keys(S).sort();
   while (keys.length > 30) delete S[keys.shift()];
 }
@@ -4728,17 +4729,25 @@ function viewOnboard() {
 // ───────────────────────── 모의투자 (실제 종목 게임) ─────────────────────────
 // 실제 종목·실제 가격(금융위원회 주식시세, 전일 종가)으로 겨룬다. 데이터는 /api/market?game=1 (대표 종목 12개 + 산 종목 + 실제 코스피 + 보도자료 힌트).
 // 시세는 공공누리 제4유형(상업적 이용 금지, 원천 한국거래소)이라 지금은 수익 없는 시제품에서만 쓴다. 광고·구독을 붙이기 전에 다시 검토한다.
-// 누구나 바로 시작: 시즌(한 달)마다 가상 1,000만 원. 가장 최근 종가로 언제든 바로 사고판다(거래 시간 제한 없음).
-// 채권·예금·CMA는 게임 금리만큼 날마다 이자. 기록은 이 기기에, 로그인하면 계정에도(SYNC_DATA). 순위는 로그인한 사람끼리(Firestore invest/{시즌}/players/{uid}).
-// 평가: 팔 때·시즌 끝에, 산 뒤 오른 비율을 같은 기간 코스피와 비교하고, 고른 힌트의 방향·기간이 맞았는지 본다.
+// 시즌 없이 이어서 한다: 처음 가상 1,000만 원으로 시작해 기록이 계속 이어진다. 퀴즈를 맞히면 투자금 +10만 원(하루 50만 원까지).
+// 채권·예금·CMA는 게임 금리만큼 날마다 이자. 기록은 이 기기에. 순위는 로그인한 사람끼리(Firestore invest/2026-11/players/{uid}).
+// (예전 한 달 시즌 때의 11월 자리를 그대로 이어 쓴다. 12월 1~3일에 잠깐 새로 시작했던 기록은 되살릴 때 합친다: restoreInv)
+// 평가: 팔 때, 산 뒤 오른 비율을 같은 기간 코스피와 비교하고, 고른 힌트의 방향·기간이 맞았는지 본다.
 const INV_KEY = "myeco.invest.v3";
 const INV_START = 10000000;
-function seasonKey(d = new Date()) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
-function seasonLabel(k) { return `${Number(k.slice(5))}월 시즌`; }
-function seasonLeft() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - d.getDate(); }
+const INV_GAME = "2026-11", INV_GAME_START = "20261101"; // api/market.js GAME·GAME_START와 같음
+const QUIZ_BONUS = 100000, QUIZ_BONUS_DAY = 500000; // api/market.js와 같음
+function seasonKey() { return INV_GAME; }
 function invNewSeason() { return { season: seasonKey(), cash: INV_START, hold: {}, trades: [], orders: [], evals: [], bonus: { day: "", amt: 0 }, bonusTotal: 0, idx0: null, bomb: null }; }
 function loadInv() {
-  try { const v = JSON.parse(localStorage.getItem(INV_KEY)); if (v && v.season) return { seasons: [], badges: {}, px: {}, good: 0, orders: [], ...v }; } catch {}
+  try {
+    const v = JSON.parse(localStorage.getItem(INV_KEY));
+    if (v && v.season) {
+      // 예전 시즌 규칙으로 12월에 1,000만 원으로 다시 시작된 기록: 서버에 남은 11월 기록과 합쳐 되살린다(restoreInv)
+      if (v.season !== INV_GAME) { v.season = INV_GAME; v.needRestore = true; }
+      return { seasons: [], badges: {}, px: {}, good: 0, orders: [], ...v };
+    }
+  } catch {}
   return { ...invNewSeason(), seasons: [], badges: {}, px: {}, good: 0, seed: Math.random().toString(36).slice(2, 10) };
 }
 let inv = loadInv();
@@ -4857,27 +4866,97 @@ async function loadInvest() {
 }
 
 
-// ── 시즌: 달이 바뀌면 마지막 값으로 평가하고 기록을 남긴 뒤 1,000만 원으로 다시 시작 ──
-function rollSeason() {
-  if (inv.season === seasonKey()) return;
-  const k = inv.lastIdx;
-  const ends = []; // 시즌 끝에 갖고 있던 주식의 평가는 새 시즌 화면에 남긴다
-  for (const h of Object.values(inv.hold)) if (h.kind === "stock" && h.qty > 0) {
-    const p = inv.px[h.id];
-    if (p != null) ends.push(evalLots(h.name, h.lots, p, isUS(h.id) ? inv.lastUsIdx : k, true, idxLabel(h.id)));
+// ── 되살리기: 12월에 예전 시즌 규칙으로 1,000만 원부터 다시 시작된 기록을, 서버에 남은 11월·12월 거래 기록과 이 기기 기록을 합쳐
+// 처음부터 시간 순서로 다시 따라가 이어 붙인다. 현금이 모자라거나 팔 주식이 없는 거래는 뺀다(서버 순위 계산과 같은 규칙).
+// 로그인하지 않았으면 서버 기록이 없어 되살릴 수 없다(로그인하면 그때 다시 시도). 되살리기 전에는 순위에 올리지 않는다(11월 기록을 덮지 않게).
+async function restoreInv() {
+  if (!inv.needRestore || invData.restoring) return;
+  const u = await invUser().catch(() => null);
+  if (!u) return;
+  invData.restoring = true;
+  try {
+    const j = await getJson("/api/market?game=restore", { headers: { Authorization: `Bearer ${await u.getIdToken()}` } });
+    if (!Array.isArray(j.log)) throw new Error(j.error || "restore");
+    const n = invReplay(j.log);
+    inv.needRestore = false;
+    inv.seasons = (inv.seasons || []).filter((s) => s.season !== INV_GAME);
+    saveInv();
+    if (n.restored) toast(`11월부터 하던 모의투자 기록을 되살렸어요. 이제 시즌 없이 계속 이어져요${n.skipped ? ` (현금이 모자라 맞지 않는 거래 ${n.skipped}건은 뺐어요)` : ""}`);
+    if (route() === "invest") render();
+  } catch (e) { console.warn("restore", e); }
+  invData.restoring = false;
+}
+const tradeKey = (t) => (t.kind === "stock" && t.oid ? `o|${t.oid}` : `${t.kind}|${t.side || ""}|${t.id || ""}|${t.at}`);
+const kstYmdOf = (at) => new Date(at + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "");
+function invReplay(serverLog) {
+  const local = new Map(inv.trades.map((t) => [tradeKey(t), t]));
+  const all = new Map();
+  for (const t of serverLog) if (t && t.at) all.set(tradeKey(t), t);
+  const restored = [...all.keys()].some((k) => !local.has(k));
+  for (const [k, t] of local) all.set(k, t); // 이 기기 기록(이름·산 이유가 있음)이 먼저
+  let cash = INV_START, bonusTotal = 0, skipped = 0;
+  const hold = {}, trades = [];
+  for (const t of [...all.values()].sort((a, b) => a.at - b.at)) {
+    if (t.kind === "bonus") {
+      if (!(t.amt > 0)) continue;
+      cash += t.amt; bonusTotal += t.amt; trades.push({ at: t.at, kind: "bonus", amt: t.amt, day: t.day || kstYmdOf(t.at) });
+    } else if (t.kind === "stock") {
+      const k = holdKey("stock", t.id), name = t.name || company(t.id)?.name || t.id;
+      if (!(t.qty > 0) || !(t.price > 0)) { skipped++; continue; }
+      if (t.side === "buy") {
+        if (t.qty * t.price > cash + 1) { skipped++; continue; }
+        const h = hold[k] || (hold[k] = { kind: "stock", id: t.id, name, qty: 0, cost: 0, lots: [] });
+        h.qty += t.qty; h.cost += t.qty * t.price; cash -= t.qty * t.price;
+        h.lots.push({ at: t.at, qty: t.qty, price: t.price, idx: null, reason: t.reason || { type: "none" } });
+      } else {
+        const h = hold[k];
+        if (!h || h.qty < t.qty) { skipped++; continue; }
+        let left = t.qty;
+        while (left > 0 && h.lots.length) { const l = h.lots[0], m = Math.min(l.qty, left); h.cost -= m * l.price; l.qty -= m; left -= m; if (!l.qty) h.lots.shift(); }
+        h.qty -= t.qty; cash += t.qty * t.price;
+        if (!h.qty) delete hold[k];
+      }
+      trades.push({ at: t.at, oat: t.oat || t.at, oid: t.oid, d: t.d || kstYmdOf(t.at), kind: "stock", side: t.side, id: t.id, name, qty: t.qty, price: t.price, reason: t.reason });
+    } else if (t.kind === "rate" && rateById(t.id)) {
+      const pr = rateById(t.id), k = holdKey("rate", t.id);
+      if (t.side === "buy") {
+        if (!(t.amt > 0) || t.amt > cash + 1) { skipped++; continue; }
+        const h = hold[k] || (hold[k] = { kind: "rate", id: t.id, name: pr.name, lots: [] });
+        h.lots.push({ at: t.at, amt: t.amt, rate: pr.rate }); cash -= t.amt;
+        trades.push({ at: t.at, kind: "rate", side: "buy", name: pr.name, id: t.id, amt: t.amt, rate: pr.rate });
+      } else {
+        const h = hold[k];
+        if (!h) { skipped++; continue; }
+        const v = h.lots.reduce((s, l) => s + lotValue(l, t.at), 0);
+        cash += v; delete hold[k];
+        trades.push({ at: t.at, kind: "rate", side: "sell", name: pr.name, id: t.id, amt: v });
+      }
+    }
   }
-  inv.good = (inv.good || 0) + ends.filter((e) => e.good).length;
-  const total = invTotal(), ret = (total / invBase() - 1) * 100;
-  const kret = inv.idx0 && k ? (k / inv.idx0 - 1) * 100 : null;
-  inv.seasons = [...(inv.seasons || []), { season: inv.season, total: Math.round(total), ret: Math.round(ret * 100) / 100, kret: kret == null ? null : Math.round(kret * 100) / 100, rank: inv.lastRank || null }].slice(-12);
-  if (kret != null && ret > kret) inv.badges.beat = inv.badges.beat || Date.now();
-  inv.badges.season = inv.badges.season || Date.now();
-  Object.assign(inv, invNewSeason());
-  inv.px = {};
-  inv.evals = ends;
-  invData.game = null; invData.started = false;
-  saveInv();
-  toast(`${seasonLabel(inv.season)}이 시작됐어요! 가상 1,000만 원으로 다시 시작해요`);
+  // 체결 기다리는 주문은 남기고, 사기 주문에 묶을 돈을 다시 뺀다(모자라면 그 주문은 취소)
+  const orders = [];
+  for (const o of inv.orders || []) {
+    if (o.side === "buy") { if ((o.reserve || 0) > cash) { skipped++; continue; } cash -= o.reserve || 0; }
+    else if ((hold[holdKey("stock", o.sid)]?.qty || 0) < o.qty) { skipped++; continue; }
+    orders.push(o);
+  }
+  const today = kstYmdOf(Date.now());
+  Object.assign(inv, { season: INV_GAME, cash, hold, orders, trades: trades.reverse(), bonusTotal, idx0: null,
+    bonus: { day: today, amt: trades.filter((t) => t.kind === "bonus" && t.day === today).reduce((s, t) => s + t.amt, 0) } });
+  return { restored, skipped };
+}
+// 퀴즈를 맞히면 모의투자 투자금 +10만 원 (한국 날짜로 하루 50만 원까지). 서버 순위 계산도 같은 한도로 검사한다
+function invQuizBonus() {
+  const day = kstYmdOf(Date.now());
+  if (inv.bonus?.day !== day) inv.bonus = { day, amt: 0 };
+  if (inv.bonus.amt >= QUIZ_BONUS_DAY) return "";
+  const amt = Math.min(QUIZ_BONUS, QUIZ_BONUS_DAY - inv.bonus.amt);
+  inv.bonus.amt += amt;
+  inv.bonusTotal = (inv.bonusTotal || 0) + amt;
+  inv.cash += amt;
+  inv.trades.unshift({ at: Date.now(), kind: "bonus", amt, day });
+  saveInv(); pushRank();
+  return `모의투자 투자금 +${invMan(amt)} (오늘 ${invMan(inv.bonus.amt)} / ${invMan(QUIZ_BONUS_DAY)})`;
 }
 
 // ── 사고팔기 ──
@@ -5051,20 +5130,21 @@ function evalLots(name, lots, price, idxNow, seasonEnd, idxNm = idxName()) {
 function invMan(n) { n = Math.round(n || 0); return n < 1e4 ? won(n) : `${fmt(Math.round(n / 1e4))}만 원`; }
 
 // ── 배지 ──
+function invDays() { const T = inv.trades.filter((t) => t.kind !== "bonus"); return T.length ? (Date.now() - Math.min(...T.map((t) => t.at))) / 86400e3 : 0; } // 처음 산 뒤 지난 날
 function invBadgeList() {
   const groups = Object.entries(invGroups()).filter(([g, v]) => g !== "현금" && v > 0).length;
   return [
     { id: "first", icon: "💰", name: "첫 매매", desc: "처음으로 사 봤어요", ok: !!inv.badges.first || inv.trades.some((t) => t.kind !== "bonus") },
     { id: "mix", icon: "🧺", name: "나눠 담기", desc: "주식·채권·예금 중 두 종류 이상을 함께 가졌어요", ok: !!inv.badges.mix || groups >= 2 },
     { id: "analyst", icon: "🔍", name: "분석왕", desc: "근거도 맞고 시장보다 잘한 매매 3번", ok: (inv.good || 0) >= 3 },
-    { id: "season", icon: "🏁", name: "시즌 완주", desc: "한 시즌을 끝까지 했어요", ok: !!inv.badges.season },
-    { id: "beat", icon: "🏆", name: "시장 이기기", desc: "한 시즌 수익률이 시장 지수(코스피)보다 높았어요", ok: !!inv.badges.beat },
+    { id: "season", icon: "🏁", name: "한 달 완주", desc: "처음 산 뒤 한 달 넘게 이어서 했어요", ok: !!inv.badges.season || invDays() >= 30 },
+    { id: "beat", icon: "🏆", name: "시장 이기기", desc: "한 달 넘게 하고, 처음부터 수익률이 시장 지수(코스피)보다 높았어요", ok: !!inv.badges.beat || (invDays() >= 30 && inv.idx0 && curIdx() && invRet() > (curIdx() / inv.idx0 - 1) * 100) },
   ];
 }
 function checkInvBadges() {
   for (const b of invBadgeList()) if (b.ok && !inv.badges["got-" + b.id]) {
     inv.badges["got-" + b.id] = Date.now();
-    if (b.id === "first" || b.id === "mix") inv.badges[b.id] = Date.now();
+    if (b.id !== "analyst") inv.badges[b.id] = Date.now(); // 한 번 받은 배지는 값이 바뀌어도 남긴다
     setTimeout(() => toast(`모의투자 배지 획득 ${b.icon} ${b.name}`), 900);
   }
 }
@@ -5076,13 +5156,14 @@ async function invUser() {
   await fb.auth.authStateReady?.();
   return fb.auth.currentUser;
 }
-// 순위는 서버가 정한다: 휴대폰은 거래 기록만 올리고(invest/{시즌}/trades/{uid}), 서버(/api/market?game=settle·매일 아침)가
-// 공식 종가로 다시 계산해 invest/{시즌}/players에 쓴다. 휴대폰은 자기 점수를 직접 쓸 수 없다(Firestore 규칙).
+// 순위는 서버가 정한다: 휴대폰은 거래 기록만 올리고(invest/2026-11/trades/{uid}), 서버(/api/market?game=settle·매일 아침)가
+// 공식 종가로 다시 계산해 invest/2026-11/players에 쓴다. 휴대폰은 자기 점수를 직접 쓸 수 없다(Firestore 규칙).
 async function pushRank() {
   try {
+    if (inv.needRestore) return; // 되살리기 전에는 올리지 않는다(서버의 11월 기록을 덮지 않게)
     const u = await invUser();
     if (!u) return;
-    const log = inv.trades.filter((t) => t.kind === "stock" || t.kind === "rate")
+    const log = inv.trades.filter((t) => t.kind === "stock" || t.kind === "rate" || t.kind === "bonus")
       .map(({ at, oid, kind, side, id, qty, price, amt }) => ({ at, oid, kind, side, id, qty, price, amt }));
     await fb.F.setDoc(fb.F.doc(fb.db, "invest", inv.season, "trades", u.uid), { nick: String(profile?.nickname || "익명").slice(0, 12), log: JSON.stringify(log), at: Date.now() });
   } catch {}
@@ -5105,13 +5186,14 @@ async function loadRank() {
   try {
     const u = await invUser();
     if (!u) { invData.rank = null; return; }
+    await restoreInv();
     await pushRank();
     if (!invData.shareSynced) { invData.shareSynced = true; if (!(await pushShare(false))) await getJson("/api/market?game=settle").catch(() => {}); } // 보내면 서버가 바로 다시 계산함
     else await getJson("/api/market?game=settle").catch(() => {}); // 서버가 다시 계산 (10분에 한 번만 실제로 함)
     const F = fb.F;
     const snap = await F.getDocs(F.query(F.collection(fb.db, "invest", inv.season, "players"), F.orderBy("total", "desc"), F.limit(50)));
     const list = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
-    if (!list.some((x) => x.uid === u.uid)) list.push({ uid: u.uid, nick: profile?.nickname || "나", total: Math.round(invTotal()), ret: invRet(), pending: true });
+    if (!list.some((x) => x.uid === u.uid)) list.push({ uid: u.uid, nick: profile?.nickname || "나", total: Math.round(invTotal()), ret: invRet(), base: invBase(), pending: true });
     list.sort((a, b) => b.total - a.total);
     const me = list.findIndex((x) => x.uid === u.uid);
     invData.rank = { list, me, n: list.length };
@@ -5121,7 +5203,7 @@ async function loadRank() {
 
 // ── 그래프 ──
 function seriesAt(arr, d) { let v = null; for (const x of arr || []) { if (x[0] <= d) v = x; else break; } return v; }
-// 날짜 d(YYYYMMDD) 끝의 내 자산: 이번 시즌 거래를 그날까지 다시 따라간다. useOpen이면 그날 시가로
+// 날짜 d(YYYYMMDD) 끝의 내 자산: 처음부터 거래를 그날까지 다시 따라간다. useOpen이면 그날 시가로
 function valueOn(d, useOpen) {
   const H = invData.game?.series || {};
   let cash = INV_START;
@@ -5144,7 +5226,7 @@ function valueOn(d, useOpen) {
 function invChartPoints(period) {
   const K = invData.game?.index || [];
   if (!K.length) return [];
-  const ds = period === "3d" ? K.slice(-3) : period === "1w" ? K.slice(-5) : K; // 3일·1주는 거래일 기준(주말·휴일 빼고)
+  const ds = period === "3d" ? K.slice(-3) : period === "1w" ? K.slice(-5) : K.slice(-22); // 거래일 기준(주말·휴일 빼고), 1개월은 최근 22거래일
   const k0 = ds[0]?.[1];
   const pts = ds.map((x) => ({ d: x[0], v: valueOn(x[0]), k: x[1] }));
   if (pts.length) { const v0 = pts[0].v; pts.forEach((p) => (p.kv = k0 ? v0 * (p.k / k0) : null)); }
@@ -5319,27 +5401,29 @@ function lumiInvestLine() {
   const best = Object.values(inv.hold).filter((h) => h.kind === "stock").map((h) => ({ h, r: (holdValue(h) / h.cost - 1) * 100 })).sort((a, b) => Math.abs(b.r) - Math.abs(a.r))[0];
   if (best && Math.abs(best.r) >= 1) return `${esc(best.h.name)}${josa(best.h.name, "이", "가")} 산 뒤로 ${fmt(Math.abs(best.r), 1)}% ${best.r > 0 ? "올랐어요" : "내렸어요"}. 왜 그런지 힌트를 볼까요?<br><button class="link-btn inv-why" data-act="inv-hints" data-k="${esc(best.h.id)}">${esc(best.h.name)} 왜 ${best.r > 0 ? "올랐는지" : "내렸는지"} 보기 ›</button>`;
   if (invGroups().현금 / invTotal() > 0.8) return "아직 현금이 많아요. 주식이 부담되면 채권이나 CMA에 조금 넣어 두는 방법도 있어요.";
-  return `${seasonLabel(inv.season)}이 ${seasonLeft()}일 남았어요. ${idxName()}보다 잘하는 게 목표예요!`;
+  return `시즌 없이 계속 이어져요. 퀴즈를 맞히면 투자금이 하루 50만 원까지 늘어요. ${idxName()}보다 잘하는 게 목표예요!`;
 }
 // 순위의 수익: 소수 둘째 자리 % + 번 돈(100원 단위). 예금 이자처럼 작은 차이도 보이게 (순서는 원래부터 1원 단위 총액)
-function rkGain(x) { return Math.round((x.total - INV_START) / 100) * 100 || 0; }
-function rkRetPct(x) { return ((x.total / INV_START) - 1) * 100; }
+// 퀴즈로 받은 투자금은 번 돈이 아니라서 빼고 센다(base = 1,000만 원 + 퀴즈 투자금)
+function rkGain(x) { return Math.round((x.total - (x.base || INV_START)) / 100) * 100 || 0; }
+function rkRetPct(x) { return ((x.total / (x.base || INV_START)) - 1) * 100; }
+const RANK_LABEL = "처음부터 이어서";
 function rkRet(x) {
   const g = rkGain(x), r = rkRetPct(x);
   return `<span class="num rk-ret ${g > 0 ? "up" : g < 0 ? "down" : ""}">${r > 0 ? "+" : ""}${fmt(r, 2)}%<small>${g > 0 ? "+" : ""}${fmt(g)}원</small></span>`;
 }
 function rankBlock() {
-  if (!sync.on) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${seasonLabel(inv.season)}</span></div>
+  if (!sync.on) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${RANK_LABEL}</span></div>
       <div class="inv-lock">${mascot(36, "wave")}<p><b>사고팔기는 로그인 없이 돼요.</b> 로그인은 순위를 볼 때만 필요해요.</p></div>
       <button class="btn ghost block" data-act="sync-start">구글로 로그인하고 순위 보기</button></section>`;
   const R = invData.rank;
-  if (!R) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${seasonLabel(inv.season)}</span></div><p class="hint" style="margin:0">불러오는 중…</p></section>`;
-  if (R.error) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${seasonLabel(inv.season)}</span></div><p class="hint" style="margin:0">순위표를 아직 불러오지 못했어요. 잠시 후 다시 열어 주세요.</p></section>`;
+  if (!R) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${RANK_LABEL}</span></div><p class="hint" style="margin:0">불러오는 중…</p></section>`;
+  if (R.error) return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${RANK_LABEL}</span></div><p class="hint" style="margin:0">순위표를 아직 불러오지 못했어요. 잠시 후 다시 열어 주세요.</p></section>`;
   const top = R.list.slice(0, 5), mx = Math.max(...R.list.map((x) => x.total), 1), mn = Math.min(...R.list.map((x) => x.total), INV_START) * 0.98;
   const jd = (s) => (s ? `${Number(s.slice(2, 4))}.${Number(s.slice(5, 7))}.${Number(s.slice(8, 10))} 가입` : "");
   const row = (x, i) => `<div class="rk ${i === R.me ? "me" : ""}"><b class="num">${i + 1}</b><button class="nm rk-nm" data-act="inv-player" data-i="${i}" aria-label="${esc(x.nick || "익명")}님 투자 정보 보기"><span>${esc(x.nick || "익명")}${i === R.me ? " (나)" : ""}${x.share ? ` <span class="rk-share">공유</span>` : ""} ›</span>${x.joined ? `<small class="hint rk-join">${jd(x.joined)}</small>` : ""}</button>
       <span class="bar"><i style="width:${Math.max(6, Math.round(((x.total - mn) / (mx - mn || 1)) * 100))}%"></i></span>${rkRet(x)}</div>`;
-  return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${seasonLabel(inv.season)} · ${R.n}명</span></div>
+  return `<section class="card inv-rank"><div class="sec-title" style="margin:0"><h2>순위</h2><span>${RANK_LABEL} · ${R.n}명</span></div>
     <p style="margin:0">로그인한 ${R.n}명 중 <b style="color:var(--green)">${R.me + 1}위</b>예요</p>
     <p class="hint" style="margin:0">${R.list[R.me]?.pending ? "내 순위는 서버가 확인하는 중이에요(최대 10분)." : "순위는 서버가 모두의 거래를 공식 종가로 다시 계산한 값이에요."}${R.list[R.me]?.bad ? ` 확인되지 않은 거래 ${R.list[R.me].bad}건은 빼고 계산했어요.` : ""}</p>
     <div class="rk-list">${ui.rankAll ? R.list.map(row).join("") : top.map(row).join("") + (R.me >= 5 ? `${R.me > 5 ? `<button class="rk-gap" data-act="inv-rank-all" aria-label="가운데 순위 모두 보기">… ${R.me - 5}명 더 보기</button>` : ""}${row(R.list[R.me], R.me)}` : "")}</div>
@@ -5406,7 +5490,7 @@ function evalCard(e, full) {
   </div>`;
 }
 function viewInvest() {
-  rollSeason();
+  if (sync.on && inv.needRestore) restoreInv();
   if (!invData.started) { invData.started = true; loadInvest(); }
   const total = invTotal(), ret = invRet(), G = invGroups();
   const holds = Object.values(inv.hold).sort((a, b) => holdValue(b) - holdValue(a));
@@ -5429,7 +5513,7 @@ function viewInvest() {
     ${traded ? portfolio : mixBlock()}
 
     <section class="card inv-top">
-      <div class="sec-title" style="margin:0"><span class="hint">내 가상 자산</span><span class="badge b-flat">${seasonLabel(inv.season)} · D-${seasonLeft()}</span></div>
+      <div class="sec-title" style="margin:0"><span class="hint">내 가상 자산</span><span class="badge b-flat">시즌 없이 이어서</span></div>
       <div class="inv-total"><b class="num">${won(Math.round(total))}</b><span class="badge b-${tone(ret)}">${ret > 0 ? "+" : ""}${fmt(ret, 2)}%</span></div>
       <p class="hint num" style="margin:0">현금 ${won(Math.round(inv.cash))} · 투자 ${won(Math.round(total - inv.cash))}${inv.bonusTotal ? ` · 보너스 +${won(inv.bonusTotal)}` : ""}${invData.game?.sample ? ` <span class="badge b-sample">예시 데이터</span>` : ""}</p>
       ${chartBlock()}
@@ -5450,7 +5534,7 @@ function viewInvest() {
 
     ${rankBlock()}
 
-    ${inv.evals.length ? `<section class="card"><div class="sec-title" style="margin:0"><h2>루미의 매매 평가</h2><span>팔 때 · 시즌 끝에</span></div>
+    ${inv.evals.length ? `<section class="card"><div class="sec-title" style="margin:0"><h2>루미의 매매 평가</h2><span>팔 때마다</span></div>
       ${inv.evals.slice(0, ui.invEvalAll ? 30 : 2).map((e) => evalCard(e)).join("")}
       ${inv.evals.length > 2 ? `<button class="link-btn" data-act="inv-eval-all">${ui.invEvalAll ? "접기" : `평가 ${inv.evals.length}개 모두 보기`} ›</button>` : ""}</section>` : ""}
 
@@ -5559,12 +5643,12 @@ function modalInvHints(m) {
     <p class="hint" style="margin:0">사라·팔라는 뜻이 아니에요.</p>
     <button class="btn ghost" data-act="modal-close">닫기</button>`;
 }
-// 회사 그래프(이번 시즌 종가)
+// 회사 그래프(모의투자를 시작한 11월부터 종가)
 function companyChart(id) {
   const s = invData.game?.series[id] || [];
   if (s.length < 2) return "";
-  const ss = s.filter((r) => r[0] >= inv.season.replace("-", "") + "01"); const use = ss.length >= 2 ? ss : s;
-  return lineChart(use.map((r) => ({ d: r[0], v: r[2] })), { h: 96, base: use[0][2], label: "이번 시즌 가격" });
+  const ss = s.filter((r) => r[0] >= INV_GAME_START); const use = ss.length >= 2 ? ss : s;
+  return lineChart(use.map((r) => ({ d: r[0], v: r[2] })), { h: 96, base: use[0][2], label: "11월부터 가격" });
 }
 // 사고팔기 팝업 (주식은 회사 정보·폭탄주 신고 포함)
 function modalInvTrade(m) {
