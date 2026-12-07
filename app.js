@@ -1442,6 +1442,7 @@ function homeBlocks() {
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">${quizLabel(tq.c)} · ${esc(catName(tq.c.cat))}</span><span class="qplus">+ 전체</span></button>
       ${learnState.today?.hot && learnState.today.word ? `<p class="hint" style="margin:0">요즘 화제 · ${esc(learnState.today.word)}</p>` : ""}
       ${quizBox(tq.c, tq.lv, true, true, true)}
+      <p class="quiz-sponsor"><span class="sp-tag">후원</span> 오늘의 퀴즈 후원 자리 (예시) · 맞히면 모의투자금 +10만 원</p>
       ${tqDeep ? `<button class="btn block" data-act="concept-open" data-id="${tqDeep.id}">같은 화제 심화 문제 풀기 ›</button>` : ""}
     </section>` : `<section class="quiz" id="h-quiz">
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">경제 공부 · 요즘 화제 퀴즈 · 미션</span><span class="qplus">+</span></button>
@@ -1514,7 +1515,7 @@ function drawerMenu() {
     { title: "경제 공부", route: "learn", items: [["경제 개념 · 퀴즈", "learn", ""], ["푼 문제", "solved", ""], ["복습할 문제", "review", ""], ["관심 종목", "watch", ""]] },
     { title: "내 돈", route: "ledger", items: [["가계부 기록하기", "ledger", "m-capture"], ["지출 통계 · 달력", "ledger", "m-summary"], ["자산 · 대출 입력", "assets", "sec-assets"], ["목표 저축", "assets", "sec-goals"], ["투자 점검", "assets", "sec-invcheck"], ["소비 분석 · 머니 프로필", "assets", "sec-analysis"]] },
     { title: "모의투자", route: "invest", items: [["내 가상 자산 · 주식 시장", "invest", ""]] },
-    { title: "내 정보 · 설정", route: "my", items: [["기본 정보", "my", "sec-basic"], ["투자 성향 진단", "risktest", ""], ["기타 설정", "etc", ""], ["아래 탭 고르기", "etc", "sec-tabs"], ["내 정보 전부 지우기", "etc", "sec-privacy"]] },
+    { title: "내 정보 · 설정", route: "my", items: [["기본 정보", "my", "sec-basic"], ["투자 성향 진단", "risktest", ""], ["기타 설정", "etc", ""], ["루미 플러스", "etc", "sec-plus"], ["아래 탭 고르기", "etc", "sec-tabs"], ["내 정보 전부 지우기", "etc", "sec-privacy"]] },
   ].filter((g) => !tabsOff().includes(g.route)); // 없앤 탭의 묶음은 목차에서도 뺀다
 }
 // 목차 검색: 목차 항목 + 검색창 바로 가기(SPOTS)에서 이름·찾는 말로
@@ -4001,8 +4002,8 @@ async function loadBrief() {
     return;
   }
   const used = aiUse();
-  if (used.brief >= AI_LIMIT.brief) {
-    data.brief = { available: true, points: [], error: `오늘 쉽게 풀이는 ${AI_LIMIT.brief}번 다 봤어요. 내일 아침에 새로 풀어 드릴게요.` };
+  if (used.brief >= briefLimit()) {
+    data.brief = { available: true, points: [], error: `오늘 쉽게 풀이는 ${briefLimit()}번 다 봤어요. 내일 아침에 새로 풀어 드릴게요.${isPlus() ? "" : " 루미 플러스면 하루 5번까지 볼 수 있어요(기타 → 루미 플러스)."}` };
     if (["home", "news"].includes(route())) render();
     return;
   }
@@ -4171,15 +4172,26 @@ function moneyFbHtml(F, kind) {
       <ol class="mp-acts">${(f.actions || []).slice(0, 3).map((x) => `<li><b>${esc(String(x.title).replace(/[.。]$/, ""))}.</b> ${esc(x.detail)}</li>`).join("")}</ol>
     </div>`;
 }
-function aiLeft() { const v = aiUse(); return Math.max(0, AI_LIMIT.fb + v.adFb * AD_BONUS.fb - v.fb); }
+// ── 루미 플러스 (구독 사업 모델 예시): 결제는 아직 연결하지 않았고, 7일 무료 체험을 이 기기에서만 켠다.
+//    플러스면 피드백 주 3번 → 주 20번, 쉽게 풀이 하루 2번 → 5번, 캡처 하루 3장 → 10장, 앱을 열 때 팝업 광고 없음
+//    (서버 하루 한도 api/_util.js quota는 그대로라 '무제한'이라고 하지 않는다) ──
+const PLUS_KEY = "myeco.plus.v1", PLUS_PRICE = "월 2,900원", PLUS_TRIAL_DAYS = 7;
+const PLUS_LIMIT = { fb: 20, brief: 5, cap: 10 };
+function plusUntil() { try { return (JSON.parse(localStorage.getItem(PLUS_KEY)) || {}).until || ""; } catch { return ""; } }
+function isPlus() { const u = plusUntil(); return !!u && u >= ymd(today0()); }
+function plusSet(until) { try { if (until) localStorage.setItem(PLUS_KEY, JSON.stringify({ until })); else localStorage.removeItem(PLUS_KEY); } catch {} }
+function fbLimit() { return isPlus() ? PLUS_LIMIT.fb : AI_LIMIT.fb; }
+function briefLimit() { return isPlus() ? PLUS_LIMIT.brief : AI_LIMIT.brief; }
+function plusLink() { return isPlus() ? "" : `<button class="link-btn plus-link" data-act="go-plus">루미 플러스면 더 넉넉해요 ›</button>`; }
+function aiLeft() { const v = aiUse(); return Math.max(0, fbLimit() + v.adFb * AD_BONUS.fb - v.fb); }
 function aiCount() { const v = aiUse(); v.fb++; aiSave(v); }
 function adLeft(kind) { const v = aiUse(); return Math.max(0, AD_MAX - (kind === "fb" ? v.adFb : v.adCap)); }
-function capLimit() { return CAPTURE_DAILY + aiUse().adCap * AD_BONUS.cap; }
-function fbLeftText() { const ad = aiUse().adFb; return `이번 주 남은 루미의 피드백 ${aiLeft()}번 (주 ${AI_LIMIT.fb}번${ad ? ` + 광고 ${ad}번` : ""})`; }
+function capLimit() { return (isPlus() ? PLUS_LIMIT.cap : CAPTURE_DAILY) + aiUse().adCap * AD_BONUS.cap; }
+function fbLeftText() { const ad = aiUse().adFb; return `이번 주 남은 루미의 피드백 ${aiLeft()}번 (${isPlus() ? "루미 플러스 · " : ""}주 ${fbLimit()}번${ad ? ` + 광고 ${ad}번` : ""})`; }
 function outOfFb() { return `이번 주 루미의 피드백을 다 썼어요.${adLeft("fb") ? " 광고를 보면 1번 더 받을 수 있어요." : " 이번 주는 광고로 받을 수 있는 만큼 다 받았어요. 월요일에 다시 채워져요!"}`; }
 function adLimitText(kind) { return kind === "fb" ? "이번 주는 광고로 받을 수 있는 만큼 다 받았어요. 월요일에 다시 채워져요!" : "오늘은 광고로 받을 수 있는 만큼 다 받았어요. 내일 다시 만나요!"; }
 function adButton(kind) {
-  return adLeft(kind) ? `<button class="btn ghost" data-act="ad-open" data-k="${kind}">${kind === "fb" ? "광고 보고 더 받기 (15초)" : "광고 보고 3장 더 받기 (15초)"}</button>` : "";
+  return (adLeft(kind) ? `<button class="btn ghost" data-act="ad-open" data-k="${kind}">${kind === "fb" ? "광고 보고 더 받기 (15초)" : "광고 보고 3장 더 받기 (15초)"}</button>` : "") + plusLink();
 }
 // 광고 팝업: 지금은 광고망이 없어 '광고 자리(예시)'를 보여준다. 화면을 보고 있는 동안만 15초를 세고, 끝까지 봐야 받기가 켜진다
 function modalAd(m) {
@@ -4199,7 +4211,7 @@ function viewOpenAd() {
     </div></div>`;
 }
 function showOpenAd() {
-  if (!profile || route() === "onboard" || ui.modal || ui.sheet || aiUse().openAd) return;
+  if (!profile || route() === "onboard" || ui.modal || ui.sheet || aiUse().openAd || isPlus()) return;
   const v = aiUse(); v.openAd = true; aiSave(v);
   ui.openAd = true; render();
 }
@@ -4567,10 +4579,27 @@ document.addEventListener("click", (e) => {
   if (el?.dataset.act === "push-on") pushOn();
   else if (el?.dataset.act === "push-off") pushOff();
 });
+// 루미 플러스 카드: 무료와 플러스를 나란히 보여 주고, 결제 대신 7일 무료 체험(예시)을 켜고 끈다
+function plusCard() {
+  const on = isPlus(), until = plusUntil();
+  const rows = [["루미의 피드백", `주 ${AI_LIMIT.fb}번`, `주 ${PLUS_LIMIT.fb}번`], ["쉽게 풀이", `하루 ${AI_LIMIT.brief}번`, `하루 ${PLUS_LIMIT.brief}번`],
+    ["가계부 캡처", `하루 ${CAPTURE_DAILY}장`, `하루 ${PLUS_LIMIT.cap}장`], ["앱 열 때 팝업 광고", "하루 한 번", "없음"]];
+  return `<section class="card form plus-card" id="sec-plus">
+      <div class="sec-title"><h2>루미 플러스</h2><span class="plus-badge">${on ? "체험 중" : "예시"}</span></div>
+      <p style="margin:0;font-size:calc(15px * var(--fs, 1));line-height:1.6">루미에게 더 자주 묻고, 가계부도 더 많이 찍어 올려요. <b class="num">${PLUS_PRICE}</b> <span class="hint">(대학생·사회초년생 가격 예시)</span></p>
+      <table class="plus-tb"><thead><tr><th></th><th>무료</th><th>플러스</th></tr></thead>
+        <tbody>${rows.map(([k, a, b]) => `<tr><th scope="row">${k}</th><td>${a}</td><td><b>${b}</b></td></tr>`).join("")}</tbody></table>
+      ${on ? `<p class="hint" style="margin:0">${esc(until.slice(5).replace("-", "월 "))}일까지 체험 중이에요. 끝나면 무료로 돌아가요.</p>
+        <button class="btn ghost" data-act="plus-off">체험 끝내기</button>`
+        : `<button class="btn" data-act="plus-on">${PLUS_TRIAL_DAYS}일 무료 체험하기 (예시)</button>`}
+      <p class="hint" style="margin:0">결제는 아직 연결하지 않았어요. 체험은 이 기기에서만 켜지고, 돈은 나가지 않아요. 오늘의 퀴즈 후원 표시는 플러스에서도 그대로 보여요.</p>
+    </section>`;
+}
 function viewEtc() {
   const S = mySections();
   return `${pageHead("기타")}
   <main class="scroll">
+    ${plusCard()}
     <section class="card form" id="sec-fs">
       <div class="sec-title"><h2>글자 크기</h2><span>모든 화면에 적용돼요</span></div>
       <div class="chips">${FS_STEPS.map(([v, l]) => `<button class="chip ${(ui.fs || 1) === v ? "on" : ""}" data-act="set-fs" data-v="${v}" aria-pressed="${(ui.fs || 1) === v}">${l}</button>`).join("")}</div>
@@ -6125,6 +6154,9 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "ad-open": startAd(el.dataset.k); break;
+    case "go-plus": clearInterval(ui.adTimer); ui.modal = null; ui.sheet = null; navTo("etc", "sec-plus"); break;
+    case "plus-on": { const d = today0(); d.setDate(d.getDate() + PLUS_TRIAL_DAYS - 1); plusSet(ymd(d)); toast("루미 플러스 체험을 켰어요"); render(); break; }
+    case "plus-off": plusSet(""); toast("무료로 돌아왔어요"); render(); break;
     case "openad-close": ui.openAd = false; render(); break;
     case "ad-reward": rewardAd(); break;
     case "ad-close": clearInterval(ui.adTimer); ui.modal = null; render(); break;
