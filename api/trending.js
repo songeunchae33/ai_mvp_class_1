@@ -2,7 +2,7 @@
 // 주말 뒤처럼 경제 보도자료가 15건이 안 되면 7일로 넓힌다 (몇 건으로 순위를 매기면 1~2건 차이로 갈려서).
 // 앱 사용자 기록을 모으는 서버가 없어서 '요즘 많이 나오는 개념'을 보도자료 언급량으로 대신한다.
 // (네이버 검색 결과는 약관상 '그대로 보여주기'에만 쓸 수 있어서 집계에 쓰지 않는다)
-// GET /api/trending → { available, counts: { 개념id: 언급 횟수 }, keywords: [{ word, count, concept }] 화제 키워드 5개, events: [{ title, word, count, url, org }] 화제 TOP 5(대표 보도자료 제목), total: 본 보도자료 수, days: 센 기간(3 또는 7), at }
+// GET /api/trending → { available, counts: { 개념id: 언급 횟수 }, keywords: [{ word, count, concept }] 화제 키워드 5개, events: [{ title, word, count, url, org }] 화제 10개(대표 보도자료 제목, 화면은 안 푼 것 먼저 5개), total: 본 보도자료 수, days: 센 기간(3 또는 7), at }
 import { cache } from "./_util.js";
 import { pressReleases, isEcon } from "./_policy.js";
 
@@ -51,7 +51,7 @@ export default async function handler(req, res) {
     const words = [...new Set([...WORDS, ...Object.keys(conceptOf)])];
     const keywords = words.map((w) => ({ word: w, count: texts.filter((t) => t.includes(w)).length, concept: conceptOf[w] || null }))
       .filter((k) => k.count > 0).sort((a, b) => b.count - a.count).slice(0, 5);
-    // 화제 TOP 5: 많이 나온 낱말마다, 그 낱말이 제목에 들어간 대표 보도자료 제목을 고른다 (무엇이 있었는지 알 수 있게)
+    // 화제 TOP 10: 많이 나온 낱말마다, 그 낱말이 제목에 들어간 대표 보도자료 제목을 고른다 (무엇이 있었는지 알 수 있게)
     // 대표 = 제목에 다른 화제 낱말이 많이 들어간 것 → 같으면 최신. 같은 자료는 두 번 쓰지 않는다
     const ranked = words.map((w) => ({ word: w, count: texts.filter((t) => t.includes(w)).length })).filter((k) => k.count > 0).sort((a, b) => b.count - a.count);
     const hotWords = ranked.slice(0, 15).map((k) => k.word);
@@ -60,7 +60,7 @@ export default async function handler(req, res) {
     const used = new Set();
     const events = [];
     for (const k of ranked) {
-      if (events.length >= 5) break;
+      if (events.length >= 10) break; // 화면은 5개. 사용자가 푼 화제를 뒤로 보내고 채울 수 있게 10개까지
       const pick = eventDocs.filter((d) => d.title.includes(k.word) && !used.has(d.title))
         .map((d) => ({ d, score: hotWords.filter((w) => d.title.includes(w)).length }))
         .sort((a, b) => b.score - a.score || String(b.d.at).localeCompare(String(a.d.at)))[0];

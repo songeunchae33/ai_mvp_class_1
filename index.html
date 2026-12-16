@@ -961,6 +961,16 @@
   .plus-tb td b { color: #3375D6; }
   .quiz-sponsor { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: calc(12px * var(--fs, 1)); opacity: .8; }
   .quiz-sponsor .sp-tag { padding: 1px 6px; border: 1px solid currentColor; border-radius: 999px; font-size: calc(11px * var(--fs, 1)); }
+  /* 오늘의 뉴스 평가: 루미 표정 셋 */
+  .news-rate { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; border-radius: 12px; background: #F4F6FA; }
+  .news-rate .nr-q { font-size: calc(14px * var(--fs, 1)); font-weight: 700; }
+  .news-rate .nr-btns { display: flex; gap: 8px; }
+  .news-rate .nr-btns button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border: 1px solid #E5E8EB; border-radius: 12px; background: #fff; color: #3375D6; font: inherit; cursor: pointer; }
+  .news-rate .nr-btns button small { color: #4E5968; font-size: calc(12px * var(--fs, 1)); }
+  .news-rate .nr-btns button:active { background: #EAF2FE; }
+  .news-rate.done { flex-direction: row; align-items: center; color: #3375D6; }
+  .news-rate .nr-msg { flex: 1; color: #333D4B; font-size: calc(13px * var(--fs, 1)); line-height: 1.5; }
+  .lumi-face.fn { color: #E5503C; }
   .ad-bar { height: 6px; border-radius: 999px; background: var(--soft); overflow: hidden; }
   .ad-bar i { display: block; height: 100%; border-radius: 999px; background: #3375D6; transition: width 1s linear; }
   /* 객관식 보기 · 단답식 입력 */
@@ -1285,6 +1295,11 @@
   #h-impact .impact { background: #EEF3FF !important; border-color: #DCE5FB !important; }
   /* 홈 칸 제목을 한 단계 크게: 사용성 테스트 문제 12 "글씨가 한 눈에 들어오게" */
   .home .sec-title h2 { font-size: calc(20px * var(--fs, 1)); line-height: 28px; }
+  /* 노트북·컴퓨터(마우스)에서는 옆으로 넘기기 어려워 「중요한 3가지」를 세로로 쌓아 한 화면에 다 보이게. 휴대폰은 그대로 옆으로 넘김 */
+  @media (hover: hover) and (pointer: fine) {
+    #h-impact .strip { flex-direction: column; overflow: visible; }
+    #h-impact .impact { width: auto; flex-shrink: 1; }
+  }
 </style>
 </head>
 <body>
