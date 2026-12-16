@@ -316,6 +316,9 @@ const LEVELS = ["처음이에요", "뉴스는 보는데 어려워요", "어느 �
 const EXPS = ["없어요", "예적금만 해 봤어요", "주식도 해 봤어요"];
 // 사는 형태 (연 소득 대신 묻는다: 생활비 규모와 1인 가구 혜택을 가늠하는 데 쓴다)
 const HOUSEHOLDS = ["혼자 살아요", "가족과 살아요", "친구·룸메이트와", "기숙사·고시원"];
+// 사는 집(점유 형태)과 돈이 들어오는 곳: 대학생은 대부분 월세·용돈·알바라, 청년 평균이 아니라 이걸로 또래 주제(PEER_TOPICS)를 고른다
+const HOUSINGS = ["월세", "전세", "부모님 집", "기숙사", "내 집"];
+const MONEY_FROM = ["용돈", "알바", "월급", "장학금", "아직 없어요"];
 // 관심 분야 칩: 기본 분야 + 내가 직접 적은 분야, 그리고 '기타' 직접 적는 칸
 function fieldChips(sel, act, extra = "") {
   const all = [...FIELDS, ...sel.filter((x) => !FIELDS.includes(x))];
@@ -366,8 +369,12 @@ const LETTERS = [
   { id: "soonsal", name: "순살브리핑", by: "순살", url: "https://subscribe.soonsal.com/subscribe", subs: "구독자 수 비공개", desc: "해외주식·투자 정보를 핵심만" },
   { id: "dailybyte", name: "데일리바이트", by: "데일리바이트", url: "https://www.mydailybyte.com", subs: "구독자 수 비공개", desc: "경제·비즈니스 이슈를 배경부터 전망까지, 매일 아침" },
 ];
-const INCOME = ["", "~3천만원", "3천~5천만원", "5천~7,500만원", "7,500만원~"];
-const INCOME_MONTHLY = [0, 210, 330, 520, 750]; // 구간별 대략 월 소득(만원), 비상금 진단용
+// 연 소득 구간: 2030 대학생·사회초년생에 맞춰 낮은 구간을 잘게 (예전 값 1~4는 그대로 두고 5·6을 뒤에 더함, 화면 순서는 INCOME_ORDER)
+const INCOME = ["", "1,500만~3천만원", "3천만~5천만원", "5천만~7,500만원", "7,500만원~", "소득 없음 (용돈·지원)", "~1,500만원 (알바·인턴)"];
+const INCOME_ORDER = [5, 6, 1, 2, 3, 4];
+const INCOME_MONTHLY = [0, 190, 330, 520, 750, 0, 80]; // 구간별 대략 월 소득(만원), 비상금 진단용
+// 소득 구간 → 맞춤 정책·혜택 낱말 (중요한 3가지의 정책 카드에 씀)
+const INCOME_WORDS = { 5: ["장학", "학자금", "청년", "지원금", "생활비"], 6: ["청년", "근로장려금", "지원금", "월세 지원", "최저임금"], 1: ["청년", "근로장려금", "청년도약", "월세 지원"], 2: ["연말정산", "소득공제", "청년도약", "ISA"], 3: ["연말정산", "세액공제", "ISA", "연금저축"], 4: ["종합소득세", "세액공제", "연금저축", "ISA"] };
 // 월 소득(만원): 자산 입력의 월 소득(가계부 고정 수입 월급과 이어짐) → 없으면 연 소득 구간으로 대략
 function incomeMonthly(p = profile) { return Number(p?.monthlyIncome) > 0 ? Number(p.monthlyIncome) : INCOME_MONTHLY[p?.income || 0] || 0; }
 // 가계부 고정 수입 가운데 월급 (분류가 급여·수입이거나 이름에 월급·급여)
@@ -477,7 +484,7 @@ function newProfile() {
     watch: [], letters: [], customLetters: [],
     assets: { cash: null, invest: null, other: null }, debts: null, payday: null,
     region: { sido: "", sigungu: "" }, status: "", school: "",
-    aims: [], fields: [], level: null, exp: null, household: "",
+    aims: [], fields: [], level: null, exp: null, household: "", housing: "", moneyFrom: [],
     skipped: {}, createdAt: new Date().toISOString(),
   };
 }
@@ -580,14 +587,75 @@ function upcoming(limit = 5, all = false) {
   return picked.sort((a, b) => a.d - b.d);
 }
 
-// 종목 시세의 원천: 네이버 증권 종목 페이지 (종목 코드가 없으면 검색)
-function stockSrc(st) {
-  return [`네이버 증권 · ${st.name}`, st.code ? `https://finance.naver.com/item/main.naver?code=${encodeURIComponent(st.code)}` : `https://finance.naver.com/search/searchList.naver?query=${encodeURIComponent(st.name)}`];
+// 「오늘 나에게 중요한 3가지」: 카드 후보마다 점수 = 나와 얼마나 관련 있나(프로필이 맞는 만큼) + 얼마나 큰 일인가(변동폭·다룬 언론사 수) + 얼마나 가까운가(날짜)
+// 후보: 환율 · 금리 · 내 관심사 큰 뉴스 · 모두가 알아야 할 정책 · 우리 지역 혜택 · 가까운 관심 일정. 종류마다 하나씩, 점수 높은 3개 (코스피·종목 카드는 홈 주가 칸에 있어서 뺐다)
+// 정책 뉴스를 '나에게 맞는' 것으로 고르는 낱말: 지금 상황·돈 목표·사는 형태
+const LIFE_WORDS = {
+  대학생: ["대학생", "학자금", "장학", "청년", "등록금"], 대학원생: ["대학원", "학자금", "연구", "청년"], 취준생: ["취업", "일자리", "고용", "채용", "청년", "구직"],
+  직장인: ["연말정산", "근로", "소득세", "직장인", "월급", "임금", "세제"], 자영업: ["소상공인", "자영업", "골목상권", "카드수수료"],
+};
+const AIM_WORDS = {
+  비상금: ["예금", "적금", "파킹"], "첫 투자": ["증시", "코스피", "주식", "펀드", "ISA"], "내 집 마련": ["주택", "청약", "전세", "부동산", "공급"],
+  "대출 갚기": ["대출", "학자금", "가계부채"], "여행 자금": ["여행", "환율", "관광"], "취업·이직": ["취업", "일자리", "고용", "채용"], "노후·연금": ["연금", "노후"],
+};
+// ── 또래 관심 주제 (콜드 스타트용 출발점): 공개 조사 결과로 '나와 같은 상황의 사람이 무엇을 신경 쓰나'를 주제마다 점수로.
+//    청년 평균이 아니라 지금 상황(대학생·취준생·직장인)·사는 집(월세·전세·부모님 집·기숙사)·돈이 들어오는 곳(용돈·알바·월급·장학금)·소득·돈 목표·경제 지식으로 고른다.
+//    고정 표라 날마다 새로 받지 않는다. 근거 정리: 과제제출/면접준비/추천 근거 자료 모음.md
+//    w(p): 관련 점수(2 이상만 후보), words: 오늘 뉴스에서 이 주제 기사를 찾을 낱말, fact: 카드에 보일 조사 결과 한 줄, src: 출처
+const gets = (p, x) => (p.moneyFrom || []).includes(x);
+const stu = (p) => ["대학생", "대학원생"].includes(p.status);
+const lowInc = (p) => [5, 6, 1].includes(p.income);
+const monthIn = (...ms) => ms.includes(today0().getMonth() + 1);
+const PEER_TOPICS = [
+  { id: "rent", topic: "월세", words: ["월세", "원룸", "임대료", "관리비", "자취"], src: "국가데이터처 가계동향 분석(2026년 3분기) · 다방(2026.7)",
+    fact: "20대 1인 가구 4곳 중 3곳(75.0%)이 월세를 내요. 서울 대학가 원룸은 평균 월세 62.5만 원에 관리비 8.4만 원이에요",
+    w: (p) => (p.housing === "월세" ? 4 : 0) + (["혼자 살아요", "친구·룸메이트와"].includes(p.household) ? 1 : 0) },
+  { id: "rentAid", topic: "청년 월세 지원", words: ["월세 지원", "청년월세", "주거급여", "주거 지원", "청년 주거"], src: "복지로 청년월세 지원 안내(2026)",
+    fact: "따로 사는 무주택 청년(19~34세)은 월세를 한 달 최대 20만 원까지 지원받을 수 있어요(본인 가구 기준 중위소득 60% 이하)",
+    w: (p) => (p.housing === "월세" ? 3 : 0) + (lowInc(p) ? 2 : 0) + (p.age >= 19 && p.age <= 34 ? 1 : 0) },
+  { id: "jeonse", topic: "전세", words: ["전세", "전세사기", "보증금", "전세대출"], src: "국가데이터처 가계동향 분석(2026년 3분기)",
+    fact: "20대 중 전세에 사는 비중은 18.0%로 역대 가장 낮아요. 보증금을 지키는 소식을 챙겨요",
+    w: (p) => (p.housing === "전세" ? 4 : 0) + (hasAim("내 집 마련") ? 1 : 0) },
+  { id: "home", topic: "내 집 마련", words: ["청약", "주택담보", "디딤돌", "주택 구입", "내 집"], src: "청년의 삶 실태조사 2024",
+    fact: "청년이 가장 필요로 하는 주거 정책 1위는 주택구입자금 대출(31.3%)이에요",
+    w: (p) => (hasAim("내 집 마련") ? 3 : 0) + (p.status === "직장인" ? 1 : 0) + ([2, 3, 4].includes(p.income) ? 1 : 0) },
+  { id: "living", topic: "생활비·물가", words: ["물가", "외식", "식비", "생활비", "배달", "장바구니"], src: "알바몬 대학생 조사(2024)",
+    fact: "대학생 한 달 용돈은 평균 약 51만 원, 10명 중 6명(59.9%)은 부족하다고 해요. 가장 많이 쓰는 곳은 식비(63.8%)예요",
+    w: (p) => (gets(p, "용돈") ? 3 : 0) + (stu(p) ? 2 : 0) + (p.income === 5 ? 1 : 0) },
+  { id: "alba", topic: "알바·최저임금", words: ["최저임금", "알바", "아르바이트", "주휴", "시급"], src: "최저임금위원회 고시(2026년 적용)",
+    fact: "2026년 최저임금은 시간당 10,320원이에요. 주 15시간 넘게 일하면 주휴수당도 받아요",
+    w: (p) => (gets(p, "알바") ? 4 : 0) + (p.income === 6 ? 1 : 0) },
+  { id: "albaTax", topic: "알바 세금 돌려받기", words: ["종합소득세", "환급", "원천징수", "홈택스"], src: "국세청 종합소득세 신고 안내",
+    fact: "3.3% 떼고 받은 알바비는 다음 해 5월 종합소득세 신고로 돌려받는 경우가 많아요",
+    w: (p) => (gets(p, "알바") ? 2 : 0) + (monthIn(3, 4, 5, 6) ? 2 : 0) },
+  { id: "tuition", topic: "학자금·장학금", words: ["학자금", "장학", "국가장학금", "등록금"], src: "한국장학재단(2025)",
+    fact: "2025년 1학기에만 대학생·대학원생 32만 명이 학자금 대출(1조 1,432억 원)을 받았어요",
+    w: (p) => (stu(p) ? 3 : 0) + (gets(p, "장학금") ? 2 : 0) + (hasAim("대출 갚기") ? 2 : 0) },
+  { id: "save", topic: "목돈 모으기", words: ["청년미래적금", "청년도약", "적금", "목돈", "파킹"], src: "금융위원회 청년미래적금 안내(2026)",
+    fact: "청년미래적금은 한 달 50만 원까지 3년 넣으면, 넣은 돈의 6~12%를 정부가 더 얹어 줘요",
+    w: (p) => (hasAim("비상금") ? 2 : 0) + (gets(p, "월급") ? 2 : 0) + (gets(p, "알바") ? 1 : 0) + (p.housing === "부모님 집" ? 1 : 0) },
+  { id: "job", topic: "취업·일자리", words: ["취업", "채용", "일자리", "고용", "인턴"], src: "청년의 삶 실태조사 2024",
+    fact: "번아웃을 겪은 청년의 가장 큰 이유는 진로 불안(39.1%), 일자리를 고를 때 1순위는 임금(57.9%)이에요",
+    w: (p) => (p.status === "취준생" ? 3 : 0) + (hasAim("취업·이직") ? 3 : 0) + (stu(p) ? 1 : 0) },
+  { id: "firstPay", topic: "첫 월급·연말정산", words: ["연말정산", "월급", "소득공제", "세액공제", "직장인"], src: "청년의 삶 실태조사 2024",
+    fact: "청년 취업자의 세전 월소득은 평균 266만 원이에요. 연말정산으로 돌려받을 돈을 챙겨요",
+    w: (p) => (p.status === "직장인" ? 3 : 0) + (gets(p, "월급") ? 2 : 0) + (monthIn(11, 12, 1, 2) ? 1 : 0) },
+  { id: "scam", topic: "금융 사기 조심", words: ["보이스피싱", "스미싱", "사기", "불법 대출"], src: "금융감독원(2025년 1분기)",
+    fact: "보이스피싱 피해자의 41.9%는 '대출해 주겠다'는 말에 속았어요",
+    w: (p) => ((p.level ?? 0) <= 1 ? 1 : 0) + (hasAim("대출 갚기") ? 1 : 0) + (stu(p) || p.status === "취준생" ? 1 : 0) },
+  { id: "basics", topic: "돈 관리 기초", words: ["예금", "금리", "파킹통장", "통장"], src: "한국은행·금감원 전국민 금융이해력 조사 2024",
+    fact: "20대의 금융이해력은 62.6점, 재무 상황 점검은 33.2점으로 다른 나이대보다 낮아요",
+    w: (p) => (hasAim("비상금") ? 2 : 0) + ((p.level ?? 0) <= 1 ? 2 : 0) + ([5, 6].includes(p.income) ? 1 : 0) },
+  { id: "invest", topic: "투자 연습", words: ["코스피", "증시", "주식", "ETF", "펀드"], src: "나만의 경제 사용자 설문 34명 (2026.11)",
+    fact: "또래 대학생 34명이 이 앱을 다시 쓸 가장 큰 이유로 '투자 연습과 금융상품 정보'(9명)를 꼽았어요",
+    w: (p) => (hasAim("첫 투자") ? 3 : 0) + (p.watch?.length ? 1 : 0) + (p.status === "직장인" ? 1 : 0) },
+];
+function lifeWords(p = profile) {
+  return [...new Set([...(LIFE_WORDS[p.status] || []), ...(INCOME_WORDS[p.income] || []), ...(p.aims || []).flatMap((a) => AIM_WORDS[a] || []), ...(p.household === "혼자 살아요" ? ["1인 가구"] : [])])];
 }
 function impacts() {
   const m = data.market, p = profile, out = [];
-  if (!m) return out;
-  if (m.usd) {
+  if (m?.usd) {
     const vs = m.usd.vs || 0, up = vs > 0;
     let text;
     if (!vs) text = "환율이 직전 고시와 같아요. 해외결제 비용 변화는 없어요.";
@@ -623,25 +691,41 @@ function impacts() {
     else text = "대출이 없으니 금리 변화는 예금·적금 이자 쪽으로 영향을 줘요.";
     out.push({ kind: "rate", score: 1 + rateSoon + (variable > 0 ? 3 : 0), num: variable > 0 ? "대출: 내가 입력한 금액" : p.assets.cash ? "예금: 내가 입력한 금액" : "", tag: rateEvent ? `금리 · ${when}` : "금리", tone: "flat", text, src: rateSrc });
   }
-  const stocks = (m.stocks || []).filter((s) => !s.missing && s.vs !== null);
-  const held = stocks.filter((s) => qtyOf(s.name) > 0);
-  if (held.length) {
-    const sum = held.reduce((t, s) => t + qtyOf(s.name) * s.vs, 0);
-    const big = held.reduce((a, b) => (Math.abs(qtyOf(b.name) * b.vs) > Math.abs(qtyOf(a.name) * a.vs) ? b : a));
-    out.push({ tag: `내 종목 ${sum >= 0 ? "▲" : "▼"}`, tone: tone(sum), text: `보유 종목 평가액이 전일보다 약 ${won(sum)} ${sum >= 0 ? "늘었어요" : "줄었어요"}.`, kind: "stock", score: 4 + Math.abs(big.pct || 0) / 2, num: "금융위원회 전일 종가", src: stockSrc(big) });
-  } else {
-    const top = biggestMover();
-    if (top) out.push({ tag: `${top.name} ${pct(top.pct)}`, tone: tone(top.pct), text: `관심 종목 중 ${top.name}${josa(top.name, "이", "가")} 가장 크게 움직였어요. 보유 수량을 넣으면 내 손익으로 보여드려요.`, kind: "stock", score: 1 + Math.min(3, Math.abs(top.pct || 0) / 2), num: "금융위원회 전일 종가", src: stockSrc(top) });
+  const n = data.news && !data.news.sample ? data.news : null; // 예시 뉴스로는 카드를 만들지 않는다
+  const outletsOf = (it) => Number(it.outlets) || 1;
+  // 모두가 알아야 할 정책: 세 곳 이상이 다룬 정부 정책(「오늘 꼭 알기」)이나, 오늘의 이슈 중 내 상황·돈 목표 낱말이 제목에 든 것
+  const lw = lifeWords();
+  const who = p.status && p.status !== "기타" ? p.status : "";
+  const pol = n ? [...(n.forYou || []).filter((it) => it.tag === "오늘 꼭 알기").map((it) => ({ it, must: true })), ...(n.issues || []).map((it) => ({ it, must: false }))]
+    .filter((x) => /^https?:\/\//.test(x.it.url || ""))
+    .map((x) => ({ ...x, hits: lw.filter((w) => x.it.title.includes(w)) }))
+    .filter((x) => x.must || x.hits.length)
+    .map((x) => ({ ...x, score: (x.must ? 2 + Math.min(2, (outletsOf(x.it) - 3) / 2) : 1) + Math.min(4, x.hits.length * 2) }))
+    .sort((a, b) => b.score - a.score)[0] : null;
+  if (pol) out.push({ kind: "policy", score: pol.score, tag: pol.hits.length ? `${who || "나"}에게 맞는 정책` : "모두가 알아야 할 정책", tone: "flat",
+    text: `${pol.hits.length ? `#${pol.hits[0]} · ` : `${outletsOf(pol.it)}곳에서 다뤘어요 · `}${shortTitle(pol.it.title)}`, num: "", src: [`${pol.it.source || "뉴스"} 기사`, pol.it.url] });
+  // 내 관심사 큰 뉴스: 나를 위한 뉴스 중 내가 고른 관심사(종목·분야·돈 목표·선호)의 이야기, 여러 언론이 다룬 것 먼저, 같으면 먼저 고른 관심사
+  const mine = myInterests(8);
+  const nw = n ? (n.forYou || []).filter((it) => mine.includes(it.tag) && /^https?:\/\//.test(it.url || "") && it.url !== pol?.it.url)
+    .map((it) => ({ it, score: 2 + Math.min(2, (outletsOf(it) - 1) / 2) + (mine.indexOf(it.tag) === 0 ? 1 : 0) + newsBias(it.tag) }))
+    .sort((a, b) => b.score - a.score)[0] : null;
+  if (nw) out.push({ kind: "news", score: nw.score, tag: `내 관심사 · ${nw.it.tag}`, tone: "flat", text: shortTitle(nw.it.title),
+    num: outletsOf(nw.it) > 1 ? `${outletsOf(nw.it)}곳에서 다룸` : "", src: [`${nw.it.source || "뉴스"} 기사`, nw.it.url] });
+  // 우리 지역 혜택: 서버가 사는 곳·나이·상황·선호로 순서를 매긴 목록의 앞 3개를 날마다 돌아가며 (매일 같은 카드가 되지 않게)
+  const bs = (data.benefitsApi?.items || []).slice(0, 3);
+  if (bs.length && p.region?.sido) {
+    const b = bs[Math.floor(today0() / 86400e3) % bs.length];
+    out.push({ kind: "benefit", score: 2 + (b.local ? 1 : 0) + (p.status || p.age ? 0.5 : 0), tag: b.local ? `우리 지역 혜택 · ${p.region.sigungu || p.region.sido}` : "나에게 맞는 정부 혜택", tone: "flat",
+      text: `${shortTitle(b.name)}${b.deadline && !/상시/.test(b.deadline) ? ` · 신청 ${String(b.deadline).slice(0, 20)}` : ""}`, num: "", src: [b.org || "정부24", b.url || "https://www.gov.kr"] });
   }
-  // 코스피가 크게 움직인 날
-  const kp = m.kospi?.pct;
-  const starter = hasAim("첫 투자"); // 투자를 시작하려는 사람에게는 코스피가 조금만 움직여도 알려준다
-  if (kp !== null && kp !== undefined && Math.abs(kp) >= (starter ? 0.8 : 1.5)) {
-    const ecos = m.src?.index === "ecos";
-    out.push({ kind: "index", score: 1 + Math.abs(kp) + (starter ? 1 : 0), tag: `코스피 ${pct(kp)}`, tone: tone(kp),
-      text: `코스피가 전일보다 ${fmt(Math.abs(kp), 2)}% ${kp > 0 ? "올랐어요" : "내렸어요"}.${starter ? " 첫 투자를 준비 중이라면, 코스피는 우리나라 주식 전체의 흐름을 보여주는 숫자예요." : p.watch.length ? " 내 관심 종목도 함께 움직였을 수 있어요." : ""}`,
-      num: "",
-      src: ecos ? ["출처 한국은행 경제통계(ECOS)", "https://ecos.bok.or.kr"] : ["출처 금융위원회 지수시세", "https://www.data.go.kr/data/15094807/openapi.do"] });
+  // 또래 관심 주제 (PEER_TOPICS, 공개 조사 결과): 나와 맞는 주제 중 오늘 뉴스에 그 기사가 있는 것 하나. 점수 높은 3개를 날마다 돌려 같은 카드만 뜨지 않게
+  const pool = n ? [...(n.forYou || []), ...(n.issues || [])].filter((it) => /^https?:\/\//.test(it.url || "") && it.url !== pol?.it.url && it.url !== nw?.it.url) : [];
+  const peers = PEER_TOPICS.map((t) => ({ t, w: t.w(p), art: pool.find((it) => t.words.some((w) => it.title.includes(w))) }))
+    .filter((x) => x.w >= 2 && x.art).sort((a, b) => b.w - a.w).slice(0, 3);
+  if (peers.length) {
+    const pk = peers[Math.floor(today0() / 86400e3) % peers.length];
+    out.push({ kind: "peer", score: 1 + Math.min(3, pk.w * 0.75), tag: `나 같은 ${p.status && p.status !== "기타" ? p.status : "청년"} · ${pk.t.topic}`, tone: "flat",
+      text: `${pk.t.fact} · ${shortTitle(pk.art.title)}`, num: pk.t.src, src: [`${pk.art.source || "뉴스"} 기사`, pk.art.url] });
   }
   // 3일 안에 있는 내 관심사 일정 (금리 일정은 위 카드에 있으니 빼고, 원문 주소가 있는 것만)
   const ev = upcoming(10).find((e) => !(e.tags || []).includes("금리") && e.url && dayDiff(e.d) <= 3 && (e.tags || []).some((t) => p.prefs.includes(t)));
@@ -745,7 +829,9 @@ function homeNewsPick(n) {
   const picked = [];
   const ok = (it) => !picked.some((p) => p.url === it.url || sameTopic(p, it));
   const take = (it) => { if (it) picked.push(it); return it; };
-  const fy = n.forYou || [];
+  // 「오늘 꼭 알기」·「내 투자」는 맨 앞 그대로, 관심사 뉴스는 루미 표정 평가로 좋았던 관심사 먼저 (newsBias)
+  const fixed = (it) => (["오늘 꼭 알기", "내 투자"].includes(it.tag) ? 0 : 1);
+  const fy = [...(n.forYou || [])].sort((a, b) => fixed(a) - fixed(b) || (fixed(a) ? newsBias(b.tag) - newsBias(a.tag) : 0));
   const mine = [];
   for (const it of fy) if (mine.length < 2 && !mine.some((m) => m.tag === it.tag) && ok(it)) mine.push(take(it)); // 관심사마다 하나씩
   for (const it of fy) if (mine.length < 2 && !mine.includes(it) && ok(it)) mine.push(take(it)); // 관심사가 하나뿐이면 같은 관심사에서 하나 더
@@ -754,6 +840,41 @@ function homeNewsPick(n) {
   for (const lane of [issues, global]) { const it = lane.find(ok) || [...issues, ...global].find(ok); if (it) rest.push(take(it)); }
   for (const it of [...issues, ...global]) if (rest.length < 2 && !picked.some((p) => p.url === it.url)) rest.push(take(it));
   return { mine, rest };
+}
+// ── 오늘의 뉴스 평가: 홈 뉴스 아래 루미 표정 셋(좋았어요 1 · 그저 그래요 0 · 별로예요 -1)을 하루 하나, 이 기기에만 저장.
+//    그날 '나를 위한 뉴스'에 보인 관심사마다 최근 14일 평가를 더해(-2~+2) 다음 날 관심사 뉴스 순서·중요한 3가지 점수에 씀 ──
+const NEWS_RATE_KEY = "myeco.newsrate.v1";
+const NEWS_RATE = { 1: ["좋았어요", "고마워요! 이런 소식을 더 골라 올게요."], 0: ["그저 그래요", "알겠어요. 내일은 더 나에게 맞게 골라 볼게요."], "-1": ["별로예요", ""] };
+function newsRates() { try { return JSON.parse(localStorage.getItem(NEWS_RATE_KEY)) || {}; } catch { return {}; } }
+function newsRateSet(r, tags) {
+  const all = newsRates(), day = ymd(today0());
+  if (r === null) delete all[day]; else all[day] = { r, tags, at: Date.now() };
+  const keep = Object.fromEntries(Object.entries(all).filter(([d]) => d >= ymd(new Date(today0() - 60 * 864e5)))); // 60일만 둠
+  try { localStorage.setItem(NEWS_RATE_KEY, JSON.stringify(keep)); } catch {}
+}
+function newsBias(tag) {
+  if (!tag) return 0;
+  const from = ymd(new Date(today0() - 14 * 864e5));
+  const v = Object.entries(newsRates()).filter(([d, x]) => d >= from && (x.tags || []).includes(tag)).reduce((s, [, x]) => s + (Number(x.r) || 0), 0);
+  return Math.max(-2, Math.min(2, v));
+}
+// 루미 얼굴 (평가 단추용 작은 그림): 1 웃음 · 0 무표정 · -1 찡그림
+function rateFace(r, size = 36) {
+  const eyes = r > 0 ? `<path d="M14.5 27q3-4 6 0M27.5 27q3-4 6 0"/>` : `<circle cx="18" cy="27" r="1.8" fill="currentColor" stroke="none"/><circle cx="30" cy="27" r="1.8" fill="currentColor" stroke="none"/>`;
+  const brows = r < 0 ? `<path d="M13.5 21.5l6 2.5M34.5 21.5l-6 2.5"/>` : "";
+  const mouth = r > 0 ? `<path d="M19.5 32.5q4.5 4.5 9 0"/>` : r === 0 ? `<path d="M20 34h8"/>` : `<path d="M19.5 35.5q4.5-4 9 0"/>`;
+  const cheek = r > 0 ? `<ellipse cx="12" cy="31" rx="2.6" ry="1.6" fill="#8FE3C8" stroke="none"/><ellipse cx="36" cy="31" rx="2.6" ry="1.6" fill="#8FE3C8" stroke="none"/>` : "";
+  return `<svg class="lumi-face f${r < 0 ? "n" : r}" width="${size}" height="${size}" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5 42C5 22 13 11 24 11s19 11 19 31" fill="#fff"/><circle cx="31" cy="10" r="4" fill="#fff"/>${cheek}${brows}${eyes}${mouth}</svg>`;
+}
+function newsRateBlock(tags) {
+  const cur = newsRates()[ymd(today0())];
+  if (cur) {
+    const msg = cur.r === -1 ? `미안해요. ${(cur.tags || []).length ? `내일은 ${cur.tags.map((t) => `‘${esc(t)}’`).join(", ")} 소식을 줄여 볼게요.` : "내일은 다르게 골라 볼게요."}` : NEWS_RATE[cur.r][1];
+    return `<div class="news-rate done">${rateFace(cur.r, 30)}<span class="nr-msg">${msg}${cur.r === -1 ? ` <button class="link-btn" data-act="go-my" data-focus="watch" style="padding:0">관심사 고치기 ›</button>` : ""}</span><button class="link-btn" data-act="news-rate-undo" style="color:var(--sub)">바꾸기</button></div>`;
+  }
+  return `<div class="news-rate"><span class="nr-q">오늘 뉴스, 나에게 도움이 됐나요?</span>
+      <div class="nr-btns">${[1, 0, -1].map((r) => `<button data-act="news-rate" data-v="${r}" data-tags="${esc(tags.join("|"))}" aria-label="${NEWS_RATE[r][0]}">${rateFace(r)}<small>${NEWS_RATE[r][0]}</small></button>`).join("")}</div></div>`;
 }
 // swipe: 홈 뉴스는 제목을 자르지 않고 한 줄에 다 넣어, 옆으로 밀면 끝까지 보인다
 function newsLine(it, swipe) {
@@ -987,7 +1108,7 @@ function todayQuiz() {
   if (!list.length) return null;
   const day = ymd(today0());
   let T = learnState.today;
-  const ev = hotEvents().map((e) => ({ e, c: basicFor(e) })).find((x) => x.c && !mastered(x.c));
+  const ev = hotOrdered().map((e) => ({ e, c: basicFor(e) })).find((x) => x.c && !mastered(x.c) && !hotSolved(x.e));
   // 아침에 화제 자료가 늦게 오면, 아직 안 푼 오늘 문제는 화제 문제로 바꾼다
   const untouched = T && T.day === day && !T.hot && !qa(conceptById(T.id) || {}, T.lv) && !T.dismissed;
   if (!T || T.day !== day || !conceptById(T.id) || (ev && untouched && ev.c.id !== T.id)) {
@@ -1371,13 +1492,26 @@ function deepOf(c, skip) {
 function withBasics(j) { if (j && !j.concepts.some((c) => c.cat === "basic")) j.concepts.push(...BASICS.map((b) => ({ ...b }))); data.learn = j; ensureCustom(); return j; }
 function basicList() { return (data.learn?.concepts || []).filter((c) => c.cat === "basic"); }
 function hotEvents() { return data.trending?.available ? data.trending.events || [] : []; }
+// 화제 하나에 이어지는 경제 기초 문제들 (제목에 대표 낱말이 들어간 문제 → 화제 낱말이 대표 낱말인 문제 먼저)
+function basicHits(ev) {
+  const fit = (b) => (ev.title.includes(b.words[0]) ? 4 : 0) + (b.words[0] === ev.word ? 2 : 0) + (b.words.includes(ev.word) ? 1 : 0);
+  return basicList().filter((b) => b.words.includes(ev.word) || b.words.some((w) => w.length > 1 && ev.title.includes(w))).sort((a, b) => fit(b) - fit(a));
+}
 // 화제 하나에 이어지는 경제 기초 문제 (안 푼 것 먼저)
 function basicFor(ev) {
-  const hit = basicList().filter((b) => b.words.includes(ev.word) || b.words.some((w) => w.length > 1 && ev.title.includes(w)))
-    .sort((a, b) => fit(b) - fit(a)); // 제목에 대표 낱말이 들어간 문제 → 화제 낱말이 대표 낱말인 문제 먼저
-  function fit(b) { return (ev.title.includes(b.words[0]) ? 4 : 0) + (b.words[0] === ev.word ? 2 : 0) + (b.words.includes(ev.word) ? 1 : 0); }
+  const hit = basicHits(ev);
   return hit.find((b) => !mastered(b)) || hit[0] || null;
 }
+// 이 화제는 '풀었다': 이 화제 문제를 최근 7일 안에 맞혔거나, 이 화제 문제를 모두 맞힘 → 요즘 화제 TOP 5에서 뒤로 보내고 다음 화제로 채운다
+// (보도자료 화제는 며칠씩 그대로라, 푼 화제가 계속 위에 남지 않게)
+function hotSolved(ev) {
+  const hit = basicHits(ev);
+  if (!hit.length) return false;
+  const ids = new Set(hit.map((b) => b.id)), week = Date.now() - 7 * 864e5;
+  return hit.every(mastered) || Object.entries(learnState.answers || {}).some(([k, a]) => a?.ok && (a.at || 0) >= week && ids.has(k.split(":")[0]));
+}
+// 안 푼 화제 먼저(서버 순위 그대로), 푼 화제는 뒤로. 서버는 화제를 10개까지 보내고 화면에는 5개
+function hotOrdered() { const evs = hotEvents(); return [...evs.filter((e) => !hotSolved(e)), ...evs.filter(hotSolved)]; }
 // 공부 방법: basic(경제 기초 · 요즘 화제) / exam(시험 공부 · 수업 자료 4과목). 처음엔 정하지 않음
 function learnMode() { return learnState.mode || (profile?.level === 3 ? "exam" : null); } // 전공자는 처음부터 시험 공부 쪽으로
 
@@ -1417,6 +1551,7 @@ function homeBlocks() {
         ${letters.length ? `<span aria-hidden="true" style="flex-shrink:0;width:1px;height:20px;background:var(--line)"></span>` : ""}
         ${letters.map((l) => `<a class="chip small" style="flex-shrink:0" href="${href(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ${ICON.out}</a>`).join("")}
       </div>` : ""}
+      ${n && !n.sample ? newsRateBlock([...new Set(pick.mine.map((it) => it.tag).filter((t) => t && !["오늘 꼭 알기", "내 투자"].includes(t)))]) : ""}
     </section>`;
 
   // 일정: 오늘·내일(D-1) 것만, 없으면 다음 일정 한 줄
@@ -1442,6 +1577,7 @@ function homeBlocks() {
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">${quizLabel(tq.c)} · ${esc(catName(tq.c.cat))}</span><span class="qplus">+ 전체</span></button>
       ${learnState.today?.hot && learnState.today.word ? `<p class="hint" style="margin:0">요즘 화제 · ${esc(learnState.today.word)}</p>` : ""}
       ${quizBox(tq.c, tq.lv, true, true, true)}
+      <p class="quiz-sponsor"><span class="sp-tag">후원</span> 오늘의 퀴즈 후원 자리 (예시) · 맞히면 모의투자금 +10만 원</p>
       ${tqDeep ? `<button class="btn block" data-act="concept-open" data-id="${tqDeep.id}">같은 화제 심화 문제 풀기 ›</button>` : ""}
     </section>` : `<section class="quiz" id="h-quiz">
       <button class="quiz-head" data-act="go-learn" aria-label="경제 공부 전체 보기"><span class="hand">경제 공부 · 요즘 화제 퀴즈 · 미션</span><span class="qplus">+</span></button>
@@ -1514,7 +1650,7 @@ function drawerMenu() {
     { title: "경제 공부", route: "learn", items: [["경제 개념 · 퀴즈", "learn", ""], ["푼 문제", "solved", ""], ["복습할 문제", "review", ""], ["관심 종목", "watch", ""]] },
     { title: "내 돈", route: "ledger", items: [["가계부 기록하기", "ledger", "m-capture"], ["지출 통계 · 달력", "ledger", "m-summary"], ["자산 · 대출 입력", "assets", "sec-assets"], ["목표 저축", "assets", "sec-goals"], ["투자 점검", "assets", "sec-invcheck"], ["소비 분석 · 머니 프로필", "assets", "sec-analysis"]] },
     { title: "모의투자", route: "invest", items: [["내 가상 자산 · 주식 시장", "invest", ""]] },
-    { title: "내 정보 · 설정", route: "my", items: [["기본 정보", "my", "sec-basic"], ["투자 성향 진단", "risktest", ""], ["기타 설정", "etc", ""], ["아래 탭 고르기", "etc", "sec-tabs"], ["내 정보 전부 지우기", "etc", "sec-privacy"]] },
+    { title: "내 정보 · 설정", route: "my", items: [["기본 정보", "my", "sec-basic"], ["투자 성향 진단", "risktest", ""], ["기타 설정", "etc", ""], ["루미 플러스", "etc", "sec-plus"], ["아래 탭 고르기", "etc", "sec-tabs"], ["내 정보 전부 지우기", "etc", "sec-privacy"]] },
   ].filter((g) => !tabsOff().includes(g.route)); // 없앤 탭의 묶음은 목차에서도 뺀다
 }
 // 목차 검색: 목차 항목 + 검색창 바로 가기(SPOTS)에서 이름·찾는 말로
@@ -3298,7 +3434,7 @@ function moneyProfileHtml({ p, a, income, incomeRec, spend, outs, total, over, b
 
   // ── 그림 카드 (어피티 머니 프로필처럼 한눈에) ──
   const pct = (v, t) => (t > 0 ? Math.max(0, Math.min(100, Math.round((v / t) * 100))) : 0);
-  const tags = [p.age && `만 ${p.age}세`, p.status && esc(p.status), p.income && `연봉 ${INCOME[p.income]}`].filter(Boolean);
+  const tags = [p.age && `만 ${p.age}세`, p.status && esc(p.status), p.income && `연 소득 ${INCOME[p.income]}`].filter(Boolean);
   const flow = income ? `<div class="mp-flow">
         <div class="mp-row"><span>한 달 들어온 돈</span><b class="num">${won(income)}</b></div>
         <div class="mp-bar"><i style="width:${pct(Math.min(spend, income), income)}%;background:var(--sub)"></i><i style="width:${rate > 0 ? pct(left, income) : 0}%;background:var(--green)"></i></div>
@@ -3491,12 +3627,12 @@ function viewLearn() {
   const badges = badgeList();
   const tq = todayQuiz();
   const T = data.trending;
-  const evs = T?.available ? T.events || [] : [];
+  const evs = T?.available ? hotOrdered().slice(0, 5) : []; // 푼 화제는 뒤로, 안 푼 다음 화제로 채움
   const hotBlock = evs.length ? `<section class="card" id="l-hot">
       <div class="sec-title"><h2>요즘 화제 TOP 5</h2><span>최근 ${data.trending?.days || 3}일 정부 보도자료</span></div>
       <div class="hot-list">${evs.map((e, i) => {
         const q = mode === "basic" ? basicFor(e) : null;
-        return `<div class="hot-row"><a class="hot-item" href="${href(e.url)}" target="_blank" rel="noopener"><span class="hot-rank">${i + 1}</span><span class="hot-t">${esc(e.title)}<small class="hint">#${esc(e.word)} · 관련 보도자료 ${e.count}건</small></span>${ICON.out}</a>${q ? `<button class="hot-quiz ${mastered(q) ? "done" : ""}" data-act="concept-open" data-id="${q.id}" aria-label="${esc(e.title)} 관련 퀴즈 풀기">${mastered(q) ? "✓ 풀었어요" : "이 화제로 퀴즈 ›"}</button>` : ""}</div>`;
+        return `<div class="hot-row"><a class="hot-item" href="${href(e.url)}" target="_blank" rel="noopener"><span class="hot-rank">${i + 1}</span><span class="hot-t">${esc(e.title)}<small class="hint">#${esc(e.word)} · 관련 보도자료 ${e.count}건</small></span>${ICON.out}</a>${q ? `<button class="hot-quiz ${hotSolved(e) ? "done" : ""}" data-act="concept-open" data-id="${q.id}" aria-label="${esc(e.title)} 관련 퀴즈 풀기">${hotSolved(e) ? "✓ 풀었어요" : "이 화제로 퀴즈 ›"}</button>` : ""}</div>`;
       }).join("")}</div>
     </section>` : "";
   const hub = `<section class="hub">
@@ -4001,8 +4137,8 @@ async function loadBrief() {
     return;
   }
   const used = aiUse();
-  if (used.brief >= AI_LIMIT.brief) {
-    data.brief = { available: true, points: [], error: `오늘 쉽게 풀이는 ${AI_LIMIT.brief}번 다 봤어요. 내일 아침에 새로 풀어 드릴게요.` };
+  if (used.brief >= briefLimit()) {
+    data.brief = { available: true, points: [], error: `오늘 쉽게 풀이는 ${briefLimit()}번 다 봤어요. 내일 아침에 새로 풀어 드릴게요.${isPlus() ? "" : " 루미 플러스면 하루 5번까지 볼 수 있어요(기타 → 루미 플러스)."}` };
     if (["home", "news"].includes(route())) render();
     return;
   }
@@ -4171,15 +4307,26 @@ function moneyFbHtml(F, kind) {
       <ol class="mp-acts">${(f.actions || []).slice(0, 3).map((x) => `<li><b>${esc(String(x.title).replace(/[.。]$/, ""))}.</b> ${esc(x.detail)}</li>`).join("")}</ol>
     </div>`;
 }
-function aiLeft() { const v = aiUse(); return Math.max(0, AI_LIMIT.fb + v.adFb * AD_BONUS.fb - v.fb); }
+// ── 루미 플러스 (구독 사업 모델 예시): 결제는 아직 연결하지 않았고, 7일 무료 체험을 이 기기에서만 켠다.
+//    플러스면 피드백 주 3번 → 주 20번, 쉽게 풀이 하루 2번 → 5번, 캡처 하루 3장 → 10장, 앱을 열 때 팝업 광고 없음
+//    (서버 하루 한도 api/_util.js quota는 그대로라 '무제한'이라고 하지 않는다) ──
+const PLUS_KEY = "myeco.plus.v1", PLUS_PRICE = "월 2,900원", PLUS_TRIAL_DAYS = 7;
+const PLUS_LIMIT = { fb: 20, brief: 5, cap: 10 };
+function plusUntil() { try { return (JSON.parse(localStorage.getItem(PLUS_KEY)) || {}).until || ""; } catch { return ""; } }
+function isPlus() { const u = plusUntil(); return !!u && u >= ymd(today0()); }
+function plusSet(until) { try { if (until) localStorage.setItem(PLUS_KEY, JSON.stringify({ until })); else localStorage.removeItem(PLUS_KEY); } catch {} }
+function fbLimit() { return isPlus() ? PLUS_LIMIT.fb : AI_LIMIT.fb; }
+function briefLimit() { return isPlus() ? PLUS_LIMIT.brief : AI_LIMIT.brief; }
+function plusLink() { return isPlus() ? "" : `<button class="link-btn plus-link" data-act="go-plus">루미 플러스면 더 넉넉해요 ›</button>`; }
+function aiLeft() { const v = aiUse(); return Math.max(0, fbLimit() + v.adFb * AD_BONUS.fb - v.fb); }
 function aiCount() { const v = aiUse(); v.fb++; aiSave(v); }
 function adLeft(kind) { const v = aiUse(); return Math.max(0, AD_MAX - (kind === "fb" ? v.adFb : v.adCap)); }
-function capLimit() { return CAPTURE_DAILY + aiUse().adCap * AD_BONUS.cap; }
-function fbLeftText() { const ad = aiUse().adFb; return `이번 주 남은 루미의 피드백 ${aiLeft()}번 (주 ${AI_LIMIT.fb}번${ad ? ` + 광고 ${ad}번` : ""})`; }
+function capLimit() { return (isPlus() ? PLUS_LIMIT.cap : CAPTURE_DAILY) + aiUse().adCap * AD_BONUS.cap; }
+function fbLeftText() { const ad = aiUse().adFb; return `이번 주 남은 루미의 피드백 ${aiLeft()}번 (${isPlus() ? "루미 플러스 · " : ""}주 ${fbLimit()}번${ad ? ` + 광고 ${ad}번` : ""})`; }
 function outOfFb() { return `이번 주 루미의 피드백을 다 썼어요.${adLeft("fb") ? " 광고를 보면 1번 더 받을 수 있어요." : " 이번 주는 광고로 받을 수 있는 만큼 다 받았어요. 월요일에 다시 채워져요!"}`; }
 function adLimitText(kind) { return kind === "fb" ? "이번 주는 광고로 받을 수 있는 만큼 다 받았어요. 월요일에 다시 채워져요!" : "오늘은 광고로 받을 수 있는 만큼 다 받았어요. 내일 다시 만나요!"; }
 function adButton(kind) {
-  return adLeft(kind) ? `<button class="btn ghost" data-act="ad-open" data-k="${kind}">${kind === "fb" ? "광고 보고 더 받기 (15초)" : "광고 보고 3장 더 받기 (15초)"}</button>` : "";
+  return (adLeft(kind) ? `<button class="btn ghost" data-act="ad-open" data-k="${kind}">${kind === "fb" ? "광고 보고 더 받기 (15초)" : "광고 보고 3장 더 받기 (15초)"}</button>` : "") + plusLink();
 }
 // 광고 팝업: 지금은 광고망이 없어 '광고 자리(예시)'를 보여준다. 화면을 보고 있는 동안만 15초를 세고, 끝까지 봐야 받기가 켜진다
 function modalAd(m) {
@@ -4199,7 +4346,7 @@ function viewOpenAd() {
     </div></div>`;
 }
 function showOpenAd() {
-  if (!profile || route() === "onboard" || ui.modal || ui.sheet || aiUse().openAd) return;
+  if (!profile || route() === "onboard" || ui.modal || ui.sheet || aiUse().openAd || isPlus()) return;
   const v = aiUse(); v.openAd = true; aiSave(v);
   ui.openAd = true; render();
 }
@@ -4283,7 +4430,7 @@ function moreQuestion(k) {
   if (k === "household") return `${head}<p class="q">지금 누구와 살아요? 생활비와 1인 가구 혜택을 가늠하는 데 써요</p>
     <div class="chips">${HOUSEHOLDS.map((x) => `<button class="chip" data-act="set-household" data-v="${x}">${x}</button>`).join("")}</div>${skip}`;
   if (k === "income") return `${head}<p class="q">연 소득은 어느 구간인가요? (혜택 추천에 써요)</p>
-    <div class="chips">${INCOME.slice(1).map((t, i) => `<button class="chip" data-act="set-income" data-v="${i + 1}">${t}</button>`).join("")}</div>${skip}`;
+    <div class="chips">${INCOME_ORDER.map((i) => `<button class="chip" data-act="set-income" data-v="${i}">${INCOME[i]}</button>`).join("")}</div>${skip}`;
   if (k === "cash") return `${head}<p class="q">예금·현금은 대략 얼마나 있나요?</p>
     <div class="inline"><div class="money" style="flex:1"><label for="q-cash" class="sr">예금·현금 (만원)</label><input class="field num" id="q-cash" inputmode="numeric" placeholder="예: 3000"><span class="unit">만원</span></div><button class="btn" data-act="set-cash">저장</button></div>${skip}`;
   if (k === "payday") return `${head}<p class="q">월급날이 있다면 며칠인가요? 캘린더에 넣어드려요</p>
@@ -4409,7 +4556,9 @@ function mySections() {
         <div><label class="lb" for="f-age">만 나이</label><input class="field num" id="f-age" inputmode="numeric" data-field="age" value="${p.age ?? ""}"></div>
         <div><label class="lb" for="f-gender">성별</label><select class="field" id="f-gender" data-field="gender">${["", "여성", "남성", "밝히지 않음"].map((g) => `<option value="${g}" ${p.gender === g ? "selected" : ""}>${g || "선택 안 함"}</option>`).join("")}</select></div>
         <div><label class="lb" for="f-household">사는 형태</label><select class="field" id="f-household" data-field="household"><option value="">선택 안 함</option>${HOUSEHOLDS.map((x) => `<option ${p.household === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
-        <div><label class="lb" for="f-income">연 소득</label><select class="field" id="f-income" data-field="income">${INCOME.map((t, i) => `<option value="${i}" ${(p.income || 0) === i ? "selected" : ""}>${t || "선택 안 함"}</option>`).join("")}</select></div>
+        <div><label class="lb" for="f-housing">사는 집</label><select class="field" id="f-housing" data-field="housing"><option value="">선택 안 함</option>${HOUSINGS.map((x) => `<option ${p.housing === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+        <div style="grid-column:1/-1"><span class="lb">돈이 들어오는 곳 (여러 개)</span><div class="chips">${MONEY_FROM.map((x) => `<button class="chip ${(p.moneyFrom || []).includes(x) ? "on" : ""}" data-act="tog-moneyfrom" data-v="${x}" aria-pressed="${(p.moneyFrom || []).includes(x)}">${x}</button>`).join("")}</div></div>
+        <div><label class="lb" for="f-income">연 소득</label><select class="field" id="f-income" data-field="income">${[0, ...INCOME_ORDER].map((i) => `<option value="${i}" ${(p.income || 0) === i ? "selected" : ""}>${INCOME[i] || "선택 안 함"}</option>`).join("")}</select></div>
       </div>
       ${regionFields(p)}
     </section>
@@ -4567,10 +4716,27 @@ document.addEventListener("click", (e) => {
   if (el?.dataset.act === "push-on") pushOn();
   else if (el?.dataset.act === "push-off") pushOff();
 });
+// 루미 플러스 카드: 무료와 플러스를 나란히 보여 주고, 결제 대신 7일 무료 체험(예시)을 켜고 끈다
+function plusCard() {
+  const on = isPlus(), until = plusUntil();
+  const rows = [["루미의 피드백", `주 ${AI_LIMIT.fb}번`, `주 ${PLUS_LIMIT.fb}번`], ["쉽게 풀이", `하루 ${AI_LIMIT.brief}번`, `하루 ${PLUS_LIMIT.brief}번`],
+    ["가계부 캡처", `하루 ${CAPTURE_DAILY}장`, `하루 ${PLUS_LIMIT.cap}장`], ["앱 열 때 팝업 광고", "하루 한 번", "없음"]];
+  return `<section class="card form plus-card" id="sec-plus">
+      <div class="sec-title"><h2>루미 플러스</h2><span class="plus-badge">${on ? "체험 중" : "예시"}</span></div>
+      <p style="margin:0;font-size:calc(15px * var(--fs, 1));line-height:1.6">루미에게 더 자주 묻고, 가계부도 더 많이 찍어 올려요. <b class="num">${PLUS_PRICE}</b> <span class="hint">(대학생·사회초년생 가격 예시)</span></p>
+      <table class="plus-tb"><thead><tr><th></th><th>무료</th><th>플러스</th></tr></thead>
+        <tbody>${rows.map(([k, a, b]) => `<tr><th scope="row">${k}</th><td>${a}</td><td><b>${b}</b></td></tr>`).join("")}</tbody></table>
+      ${on ? `<p class="hint" style="margin:0">${esc(until.slice(5).replace("-", "월 "))}일까지 체험 중이에요. 끝나면 무료로 돌아가요.</p>
+        <button class="btn ghost" data-act="plus-off">체험 끝내기</button>`
+        : `<button class="btn" data-act="plus-on">${PLUS_TRIAL_DAYS}일 무료 체험하기 (예시)</button>`}
+      <p class="hint" style="margin:0">결제는 아직 연결하지 않았어요. 체험은 이 기기에서만 켜지고, 돈은 나가지 않아요. 오늘의 퀴즈 후원 표시는 플러스에서도 그대로 보여요.</p>
+    </section>`;
+}
 function viewEtc() {
   const S = mySections();
   return `${pageHead("기타")}
   <main class="scroll">
+    ${plusCard()}
     <section class="card form" id="sec-fs">
       <div class="sec-title"><h2>글자 크기</h2><span>모든 화면에 적용돼요</span></div>
       <div class="chips">${FS_STEPS.map(([v, l]) => `<button class="chip ${(ui.fs || 1) === v ? "on" : ""}" data-act="set-fs" data-v="${v}" aria-pressed="${(ui.fs || 1) === v}">${l}</button>`).join("")}</div>
@@ -4649,7 +4815,7 @@ function viewOnboard() {
     ${sync.on ? `<div class="card" style="padding:12px 14px;font-size:calc(14px * var(--fs, 1));line-height:1.6">✓ <b>${esc(sync.email || "구글 계정")}</b>과 연결돼 있어요. 아직 불러올 기록이 없었어요. 기록이 있는 기기에서 같은 계정으로 연결한 뒤 눌러 주세요.<br><button class="btn ghost" style="margin-top:8px;width:100%" data-act="sync-pull">기록 다시 불러오기</button></div>`
       : `<p class="hint" style="margin:0">구글로 로그인하면 다른 기기에서 쓰던 기록을 불러오고, 모의투자 순위도 볼 수 있어요. 로그인 없이도 모든 기능을 쓸 수 있어요.</p>`}`;
   if (st === 1) body = `
-    ${lumiSays(`반가워요, ${esc(d.nickname || "")}님! 지금 상황과 사는 곳을 알면 받을 수 있는 혜택과 정책을 찾아드려요.`, "wave", "up")}
+    ${lumiSays(`반가워요, ${esc(d.nickname || "")}님! 지금 상황·소득·사는 곳을 알면 나에게 맞는 혜택과 정책 소식을 골라 드려요.`, "wave", "up")}
     <h1>지금 어떤 상황이에요?</h1>
     <div class="card form">
       <span class="lb">지금 나는</span>
@@ -4659,6 +4825,20 @@ function viewOnboard() {
       <span class="lb">누구와 살아요?</span>
       <div class="chips">${HOUSEHOLDS.map((x) => chip("set-household", x, d.household === x)).join("")}</div>
       <p class="hint" style="margin:0">생활비 규모와 1인 가구 혜택을 가늠하는 데만 써요.</p>
+    </div>
+    <div class="card form">
+      <span class="lb">사는 집은요?</span>
+      <div class="chips">${HOUSINGS.map((x) => chip("set-housing", x, d.housing === x)).join("")}</div>
+      <p class="hint" style="margin:0">월세면 월세 지원·대학가 월세 소식을, 부모님 집이면 목돈 모으기 소식을 먼저 챙겨요.</p>
+    </div>
+    <div class="card form">
+      <span class="lb">돈은 어디서 들어와요? <small class="hint">여러 개</small></span>
+      <div class="chips">${MONEY_FROM.map((x) => chip("tog-moneyfrom", x, (d.moneyFrom || []).includes(x))).join("")}</div>
+    </div>
+    <div class="card form">
+      <span class="lb">1년 동안 버는 돈 (세금 떼기 전)</span>
+      <div class="chips">${INCOME_ORDER.map((i) => chip("set-income", i, d.income === i, INCOME[i])).join("")}</div>
+      <p class="hint" style="margin:0">알바·용돈도 괜찮아요. 소득에 맞는 지원금·세금 소식(장학금, 근로장려금, 연말정산 등)을 고르는 데만 쓰고, 이 기기에만 저장돼요.</p>
     </div>
     <div class="card form">
       <span class="lb">사는 곳</span>
@@ -5807,7 +5987,8 @@ document.addEventListener("input", (e) => {
 
 // ───────────────────────── 첫 튜토리얼 · 아래 탭 고르기 ─────────────────────────
 // 첫 설문을 마치면 루미와 함께 탭마다 핵심 기능을 하나씩 직접 써 본다(건너뛰기 없음, 순서는 자유).
-// 네 개를 다 쓰면 홈은 남기고 경제 공부·내 돈·모의투자 중 무엇을 아래 탭에 둘지 고른다(기타에서 다시 바꿈).
+// 다 쓰면 홈은 남기고 경제 공부·내 돈·모의투자 중 무엇을 아래 탭에 둘지 고른다(기타에서 다시 바꿈).
+// 내 돈은 새로 시작하는 사람에게 처음부터 숨김(설문 34명 중 가장 유용하다 5명): 숨긴 탭의 단계는 건너뛴다.
 const TUT = [
   { id: "home", tab: "home", label: "홈", title: "루미에게 물어보기",
     say: "여기는 <b>홈</b>이에요. 오늘 경제 소식이 나에게 어떤 의미인지 모아 보여줘요. 궁금한 건 맨 위 검색창에 적어 <b>저에게 물어볼 수</b> 있어요. 아래 버튼으로 한 번 물어봐 주세요!",
@@ -5822,7 +6003,8 @@ const TUT = [
 ];
 const OPT_TABS = ["learn", "ledger", "invest"];
 function tutOn() { return !!(profile?.tut && !profile.tut.end); }
-function tutNext() { return tutOn() ? TUT.find((s) => !profile.tut.done?.[s.id]) || null : null; }
+function tutSteps() { return TUT.filter((s) => s.tab === "home" || !tabsOff().includes(s.tab)); }
+function tutNext() { return tutOn() ? tutSteps().find((s) => !profile.tut.done?.[s.id]) || null : null; }
 function tutDone(id) {
   if (!tutOn() || profile.tut.done?.[id]) return;
   profile.tut.done = { ...(profile.tut.done || {}), [id]: Date.now() };
@@ -5837,18 +6019,19 @@ function tabGroup(r) { return ["money", "assets", "ledger"].includes(r) ? "ledge
 function viewTutCoach(r) {
   const s = tutNext();
   if (!s || ui.modal || ui.sheet || ui.drawer) return "";
-  const n = TUT.filter((x) => profile.tut.done?.[x.id]).length;
+  const steps = tutSteps();
+  const n = steps.filter((x) => profile.tut.done?.[x.id]).length;
   const here = tabGroup(r) === s.tab;
   const btn = !here ? `<button class="btn" data-act="tab" data-t="${s.tab}">‘${s.label}’ 탭으로 가기</button>`
     : s.btn ? `<button class="btn" data-act="${s.btn[0]}" ${s.btn[0] === "ask" ? `data-q="${esc(s.btn[1])}"` : `data-route="${s.btn[1].split("|")[0]}" data-target="${s.btn[1].split("|")[1]}"`}>${esc(s.btn[2])}</button>` : "";
-  return `<aside class="tut-coach" aria-label="루미와 써 보기 ${n + 1}/4">
-    <div class="tut-top">${mascot(44, here ? "happy" : "wave")}<div style="flex:1;min-width:0"><span class="tut-step">루미와 써 보기 ${n + 1} / ${TUT.length} · ${esc(s.title)}</span>
-      <div class="tut-dots">${TUT.map((x) => `<i class="${profile.tut.done?.[x.id] ? "on" : x === s ? "cur" : ""}"></i>`).join("")}</div></div>
+  return `<aside class="tut-coach" aria-label="루미와 써 보기 ${n + 1}/${steps.length}">
+    <div class="tut-top">${mascot(44, here ? "happy" : "wave")}<div style="flex:1;min-width:0"><span class="tut-step">루미와 써 보기 ${n + 1} / ${steps.length} · ${esc(s.title)}</span>
+      <div class="tut-dots">${steps.map((x) => `<i class="${profile.tut.done?.[x.id] ? "on" : x === s ? "cur" : ""}"></i>`).join("")}</div></div>
       <button class="link-btn" data-act="tut-fold" aria-expanded="${!ui.tutFold}" style="color:var(--sub)">${ui.tutFold ? "펼치기" : "접기"}</button></div>
     ${ui.tutFold ? "" : `<p>${s.say}</p>${btn}`}
   </aside>`;
 }
-// 네 가지를 다 써 본 뒤: 아래 탭 고르기 (홈은 늘 있음)
+// 튜토리얼을 다 써 본 뒤: 아래 탭 고르기 (홈은 늘 있음)
 function tabPickBody(off) {
   const row = ([id, label, icon]) => {
     const keep = !off.includes(id);
@@ -5860,7 +6043,7 @@ function tabPickBody(off) {
 function viewTabPick() {
   const off = ui.tabDraft || (ui.tabDraft = [...tabsOff()]);
   return `<div class="tut-full" role="dialog" aria-modal="true" aria-label="아래 탭 고르기"><div class="tut-card">
-    ${lumiSays(`${esc(profile.nickname || "")}님, 네 탭을 모두 써 봤어요! 👏<br>이제 <b>나에게 필요한 탭만</b> 골라요. 홈은 늘 있고, 없앤 탭은 <b>기타 → 아래 탭 고르기</b>에서 언제든 다시 켤 수 있어요.`, "happy", "up")}
+    ${lumiSays(`${esc(profile.nickname || "")}님, 탭을 모두 써 봤어요! 👏<br>이제 <b>나에게 필요한 탭만</b> 골라요. 홈은 늘 있고, 없앤 탭은 <b>기타 → 아래 탭 고르기</b>에서 언제든 다시 켤 수 있어요.`, "happy", "up")}
     <h1 style="margin:4px 0 0">아래 탭에 무엇을 둘까요?</h1>
     ${tabPickBody(off)}
     <button class="btn" data-act="tut-finish" style="width:100%">이대로 시작하기</button>
@@ -6125,6 +6308,9 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "ad-open": startAd(el.dataset.k); break;
+    case "go-plus": clearInterval(ui.adTimer); ui.modal = null; ui.sheet = null; navTo("etc", "sec-plus"); break;
+    case "plus-on": { const d = today0(); d.setDate(d.getDate() + PLUS_TRIAL_DAYS - 1); plusSet(ymd(d)); toast("루미 플러스 체험을 켰어요"); render(); break; }
+    case "plus-off": plusSet(""); toast("무료로 돌아왔어요"); render(); break;
     case "openad-close": ui.openAd = false; render(); break;
     case "ad-reward": rewardAd(); break;
     case "ad-close": clearInterval(ui.adTimer); ui.modal = null; render(); break;
@@ -6133,7 +6319,15 @@ document.addEventListener("click", async (e) => {
     case "skip": t.skipped = { ...(t.skipped || {}), [el.dataset.k]: true }; commit(); break;
     case "no-debt": t.debts = []; commit(); toast("대출 없음으로 저장했어요"); break;
     case "set-income": t.income = Number(el.dataset.v); commit(); break;
+    case "news-rate": newsRateSet(Number(el.dataset.v), (el.dataset.tags || "").split("|").filter(Boolean)); render(); break;
+    case "news-rate-undo": newsRateSet(null); render(); break;
     case "set-household": t.household = el.dataset.v; commit(); break;
+    case "set-housing": t.housing = el.dataset.v; commit(); break;
+    case "tog-moneyfrom": { // '아직 없어요'는 다른 것과 같이 고르지 않는다
+      const v = el.dataset.v, cur = (t.moneyFrom || []).filter((x) => x !== (v === "아직 없어요" ? "" : "아직 없어요"));
+      t.moneyFrom = cur.includes(v) ? cur.filter((x) => x !== v) : v === "아직 없어요" ? ["아직 없어요"] : [...cur, v];
+      commit(); break;
+    }
     case "add-field": { // 관심 분야 '기타' 직접 적기 (첫 설문·마이페이지·홈 맞춤 질문)
       const v = (document.getElementById("f-field-add")?.value || "").trim().replace(/\s+/g, " ").slice(0, 12);
       if (!v) { toast("관심 분야를 적어 주세요"); break; }
@@ -6415,7 +6609,8 @@ document.addEventListener("click", async (e) => {
     case "onb-back": ui.onb.step--; ui.search = { q: "", results: [], sample: false }; render(); break;
     case "onb-next":
       if (ui.onb.step < 5) { ui.onb.step++; ui.search = { q: "", results: [], sample: false }; render(); window.scrollTo(0, 0); }
-      else { profile = ui.onb.draft; profile.tut = { done: {} }; saveProfile(); ui.onb = { step: 0, draft: null }; location.hash = ""; render(); loadAll(); }
+      else { profile = ui.onb.draft; profile.tut = { done: {} }; profile.tabsOff = profile.tabsOff || ["ledger"]; saveProfile(); // 내 돈 탭은 처음부터 숨김 (기타 → 아래 탭 고르기에서 켬)
+        ui.onb = { step: 0, draft: null }; location.hash = ""; render(); loadAll(); }
       break;
   }
 });
@@ -6457,6 +6652,7 @@ document.addEventListener("change", (e) => {
   else if (f === "school") p.school = el.value.trim().slice(0, 20);
   else if (f === "income") p.income = Number(el.value) || null;
   else if (f === "household") p.household = el.value;
+  else if (f === "housing") p.housing = el.value;
   else if (f === "avert") p.avert = Number(el.value);
   else if (["cash", "invest", "other"].includes(f)) p.assets[f] = int(el.value);
   else if (f === "payday") { const d = int(el.value); p.payday = d >= 1 && d <= 31 ? d : null; }
