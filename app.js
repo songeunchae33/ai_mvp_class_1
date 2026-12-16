@@ -1512,8 +1512,8 @@ function hotSolved(ev) {
 }
 // 안 푼 화제 먼저(서버 순위 그대로), 푼 화제는 뒤로. 서버는 화제를 10개까지 보내고 화면에는 5개
 function hotOrdered() { const evs = hotEvents(); return [...evs.filter((e) => !hotSolved(e)), ...evs.filter(hotSolved)]; }
-// 공부 방법: basic(경제 기초 · 요즘 화제) / exam(시험 공부 · 수업 자료 4과목). 처음엔 정하지 않음
-function learnMode() { return learnState.mode || (profile?.level === 3 ? "exam" : null); } // 전공자는 처음부터 시험 공부 쪽으로
+// 공부 방법: 경제 기초(요즘 화제)만 둔다. 시험 공부(수업 자료 4과목)는 화면에서 뺐다
+function learnMode() { return "basic"; }
 
 function homeBlocks() {
   const m = data.market;
@@ -3641,30 +3641,16 @@ function viewLearn() {
     </section>`;
   // 레벨·칭호는 두 공부 방법이 함께 쌓는 하나라서 맨 위에 한 번만, 두 공부의 진행을 같이 보여준다
   const prog = (list) => ({ n: list.length, ok: list.filter(mastered).length });
-  const pb = prog(basicList()), pe = prog(L.concepts.filter((c) => c.cat !== "basic"));
+  const pb = prog(basicList());
   const lvCard = `<section class="card lv-card">
       ${mascot(64, lv >= 5 ? "confident" : "happy", "")}
       <div class="lv-main">
         <div class="lv-top"><b class="num">Lv.${lv}</b><span class="lv-title">${titleOf(lv)}</span><button class="link-btn" data-act="badges-open">배지 ${badges.filter((b) => b.ok).length}/${badges.length} ›</button></div>
         <div class="xpbar" role="progressbar" aria-valuenow="${inLv}" aria-valuemin="0" aria-valuemax="${LEVEL_XP}"><i style="width:${inLv}%"></i></div>
         <span class="hint">경험치 ${xp} XP · 다음 레벨까지 ${LEVEL_XP - inLv} XP</span>
-        <div class="lv-prog">${[["경제 기초", pb, "basic"], ["시험 공부", pe, "exam"]].map(([n, p, k]) => `<span class="${mode === k ? "on" : ""}"><em>${n}</em><i class="lv-pbar"><i style="width:${p.n ? Math.round((p.ok / p.n) * 100) : 0}%"></i></i><b class="num">${p.ok}/${p.n}</b></span>`).join("")}</div>
+        <div class="lv-prog">${[["경제 기초", pb, "basic"]].map(([n, p, k]) => `<span class="${mode === k ? "on" : ""}"><em>${n}</em><i class="lv-pbar"><i style="width:${p.n ? Math.round((p.ok / p.n) * 100) : 0}%"></i></i><b class="num">${p.ok}/${p.n}</b></span>`).join("")}</div>
       </div>
     </section>`;
-  const modeSeg = `<div class="sortbar seg2" role="tablist" aria-label="공부 방법">
-      <button class="${mode === "basic" ? "on" : ""}" role="tab" aria-selected="${mode === "basic"}" data-act="learn-mode" data-v="basic">경제 기초</button>
-      <button class="${mode === "exam" ? "on" : ""}" role="tab" aria-selected="${mode === "exam"}" data-act="learn-mode" data-v="exam">시험 공부</button>
-    </div>`;
-  // 처음 열면 공부 방법부터 고른다
-  if (!mode) return `${learnHead()}
-  <main class="scroll">
-    ${lvCard}
-    ${lumiSays("여기서 <b>경제 기초 / 시험 공부</b> 목적 중 하나를 골라 다양한 퀴즈를 풀어 봐요! 고른 건 위에서 언제든 바꿀 수 있어요.", "lookup", "flat")}
-    <button class="card mode-pick" data-act="learn-mode" data-v="basic"><b>경제 기초 정보 습득</b><span class="hint">반도체 수출·FTA처럼 요즘 화제 뉴스로 쉬운 경제 퀴즈를 풀어요.</span></button>
-    <button class="card mode-pick" data-act="learn-mode" data-v="exam"><b>시험 공부 목적</b><span class="hint"><span style="color:var(--up);font-weight:700">대학 전공 수업 수준이에요. 처음이면 경제 기초를 골라요.</span> 국제금융·금융경제·베이지안 거시금융·투자운용사 수업 자료로 탈출 지도와 섬 문제를 풀고, ETF·연말정산·청약 같은 주제나 직접 고른 주제도 공부해요.</span></button>
-    ${hotBlock}
-    ${hub}
-  </main>`;
   const stages = L.categories.map((cat) => {
     const list = stageConcepts(cat.id);
     const done = list.filter(mastered).length;
@@ -3683,7 +3669,6 @@ function viewLearn() {
   return `${learnHead()}
   <main class="scroll">
     ${lvCard}
-    ${modeSeg}
     ${scoreCard()}
     ${mode === "basic" ? hotBlock + hub : ""}
     <section class="card mission" id="l-mission">
@@ -4186,10 +4171,8 @@ const SPOTS = [
   ["지출 통계 · 루미 피드백", "ledger", "m-summary", ["통계", "지출", "도넛", "차트", "주간", "월간", "소비 피드백", "피드백"]],
   ["달력으로 보기", "ledger", "m-cal", ["달력", "캘린더"]],
   ["오늘의 미션 · 빠른 퀴즈", "learn", "l-mission", ["미션", "빠른 퀴즈", "퀴즈", "출석", "레벨", "경험치", "칭호"]],
-  ["탈출 지도 · 투자운용사 섬", "learn", "l-map", ["탈출 지도", "지도", "섬", "투자운용사", "국제금융", "금융경제", "베이지안", "과목", "개념"]],
   ["요즘 화제 TOP 5", "learn", "l-hot", ["화제", "top", "보도자료", "이번 주 화제"]],
   ["배지 보관함", "learn", "", ["배지", "뱃지"], "badges-open"],
-  ["내 노트", "learn", "", ["노트", "메모"], "notes-open"],
   ["푼 문제", "solved", "", ["푼 문제"]],
   ["복습할 문제", "review", "", ["복습", "틀린 문제", "오답"]],
   ["오늘의 경제 쉽게 풀이", "news", "", ["쉽게 풀이", "풀이", "오늘의 경제", "정책"]],
