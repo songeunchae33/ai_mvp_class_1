@@ -5999,7 +5999,7 @@ const TUT = [
     say: "<b>모의투자</b>는 실제 종목·실제 가격으로 가상 1,000만 원을 굴려요. 주식 1주를 사거나 채권·예금을 담아 보세요. 진짜 돈은 안 들어요!" },
 ];
 const OPT_TABS = ["learn", "ledger", "invest"];
-function tutOn() { return !!(profile?.tut && !profile.tut.end); }
+function tutOn() { return false; } // 루미와 써 보기(튜토리얼)는 껐다(사용자 요청, 2026-12). 지금 하던 사람도 안 뜸
 function tutSteps() { return TUT.filter((s) => s.tab === "home" || !tabsOff().includes(s.tab)); }
 function tutNext() { return tutOn() ? tutSteps().find((s) => !profile.tut.done?.[s.id]) || null : null; }
 function tutDone(id) {
@@ -6051,7 +6051,6 @@ function tabPickCard() {
   return `<section class="card form" id="sec-tabs">
       <div class="sec-title"><h2>아래 탭 고르기</h2><span>홈은 늘 있어요</span></div>
       ${tabPickBody(off)}
-      <button class="link-btn" data-act="tut-restart" style="align-self:flex-start;padding-left:0">루미와 써 보기(튜토리얼) 다시 하기</button>
     </section>`;
 }
 
@@ -6606,7 +6605,7 @@ document.addEventListener("click", async (e) => {
     case "onb-back": ui.onb.step--; ui.search = { q: "", results: [], sample: false }; render(); break;
     case "onb-next":
       if (ui.onb.step < 5) { ui.onb.step++; ui.search = { q: "", results: [], sample: false }; render(); window.scrollTo(0, 0); }
-      else { profile = ui.onb.draft; profile.tut = { done: {} }; profile.tabsOff = profile.tabsOff || ["ledger"]; saveProfile(); // 내 돈 탭은 처음부터 숨김 (기타 → 아래 탭 고르기에서 켬)
+      else { profile = ui.onb.draft; profile.tabsOff = profile.tabsOff || ["ledger"]; saveProfile(); // 내 돈 탭은 처음부터 숨김 (기타 → 아래 탭 고르기에서 켬)
         ui.onb = { step: 0, draft: null }; location.hash = ""; render(); loadAll(); }
       break;
   }
