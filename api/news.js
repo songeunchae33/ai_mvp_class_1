@@ -5,7 +5,7 @@
 // GET  /api/news?q=FOMC                   → 모아 둔 피비·해외 뉴스에서 그 낱말이 든 것
 // GET  /api/news?check=1                  → 점검: 피비가 마지막으로 보낸 시각·개수, 해외 모은 시각, 순위 10개
 import crypto from "node:crypto";
-import { cache, quota, adminReady } from "./_util.js";
+import { cache, quota, adminReady, fsSet, fsReq, fromFs } from "./_util.js";
 import { PREF_QUERY, keywords, searchUrl, museIngest, museItems, globalPool, newsBoard } from "./_news.js";
 import { interestWords, normTitle } from "./_policy.js";
 
@@ -30,20 +30,29 @@ export default async function handler(req, res) {
   const full = req.query.full === "1";
 
   // 피비(뮤즈 AI)가 뉴스를 보내는 곳
-  if (req.query.ingest === "1") {
+  // POST는 주소에 ?ingest=1이 빠져도 모두 '받기'로 본다(예전엔 빠지면 뉴스 목록을 200으로 돌려줘 피비는 성공인 줄 알았음)
+  if (req.query.ingest === "1" || req.method === "POST") {
     res.setHeader("Cache-Control", "no-store");
-    if (req.method !== "POST") return res.status(405).json({ error: "POST로 보내 주세요" });
-    const want = process.env.MUSE_INGEST_TOKEN, tok = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-    if (!want || !sameTok(tok, want)) return res.status(401).json({ error: "토큰이 맞지 않아요" });
-    if (!adminReady()) return res.status(503).json({ error: "저장소(Firestore)가 연결되지 않았어요" });
+    // 시도할 때마다 결과를 남겨 점검 주소(?check=1)에서 보이게 (토큰 값은 남기지 않음)
+    const done = (status, body) => {
+      if (adminReady()) fsSet("newsMuse/last", { at: Date.now(), status, msg: String(body.error || (body.ok ? `저장 ${body.saved}건 (쌓인 ${body.total}건)` : "")).slice(0, 120), query: req.query.ingest === "1", auth: !!req.headers.authorization, method: req.method }).catch(() => {});
+      return res.status(status).json(body);
+    };
+    if (req.method !== "POST") return done(405, { error: "POST로 보내 주세요" });
+    const want = process.env.MUSE_INGEST_TOKEN, tok = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+    if (!want) return done(503, { error: "서버에 MUSE_INGEST_TOKEN이 아직 설정되지 않았어요(Vercel 환경 변수 + Redeploy)" });
+    if (!tok) return done(401, { error: "Authorization: Bearer <토큰> 머리글이 없어요" });
+    if (!sameTok(tok, want)) return done(401, { error: "토큰이 맞지 않아요" });
+    if (!adminReady()) return done(503, { error: "저장소(Firestore)가 연결되지 않았어요" });
     const body = typeof req.body === "string" ? (() => { try { return JSON.parse(req.body); } catch { return null; } })() : req.body;
-    const items = body?.items ?? body;
-    if (!items || (Array.isArray(items) && !items.length)) return res.status(400).json({ error: "items가 비어 있어요" });
+    const items = body?.items ?? body?.news ?? body?.articles ?? body;
+    if (!items || typeof items !== "object" || (Array.isArray(items) && !items.length)) return done(400, { error: "items가 비어 있거나 JSON이 아니에요 (Content-Type: application/json)" });
     try {
       const r = await museIngest(items);
+      if (!r.saved && !r.total) return done(400, { error: `받은 ${r.ignored}건 모두 title·url이 없어 버렸어요` });
       newsBoard(true).catch((e) => console.error("board after ingest", e.message)); // 새 뉴스가 오면 순위를 바로 다시
-      return res.status(200).json({ ok: true, ...r });
-    } catch (e) { console.error(e); return res.status(500).json({ error: "저장하지 못했어요", why: String(e.message).slice(0, 120) }); }
+      return done(200, { ok: true, ...r, message: `저장 ${r.saved}건, 지금 쌓인 국내 뉴스 ${r.total}건` });
+    } catch (e) { console.error(e); return done(500, { error: "저장하지 못했어요: " + String(e.message).slice(0, 120) }); }
   }
 
   if (!adminReady()) return res.status(200).json({ sample: true, board: [], issues: [], forYou: [], global: [], keywords: [], note: "저장소(Firestore)가 연결되지 않았어요" });
@@ -52,9 +61,11 @@ export default async function handler(req, res) {
   if (req.query.check === "1") {
     res.setHeader("Cache-Control", "no-store");
     try {
-      const [M, G, B] = await Promise.all([museItems(), globalPool(), newsBoard()]);
+      const [M, G, B, L] = await Promise.all([museItems(true), globalPool(), newsBoard(), fsReq("newsMuse/last").catch(() => null)]);
+      const last = L ? fromFs({ mapValue: { fields: L.fields || {} } }) : null;
       return res.status(200).json({
         지금: kst(Date.now()), 피비_마지막으로보낸시각: kst(M.at) || "아직 받은 적 없어요", 피비뉴스_쌓인개수: M.items.length,
+        피비_마지막시도: last ? `${kst(last.at)} · ${last.status} · ${last.msg}${last.query ? "" : " (주소에 ?ingest=1 없음)"}${last.auth ? "" : " (토큰 머리글 없음)"}` : "우리 서버에 들어온 시도가 없어요 (주소를 확인해 주세요)",
         해외_마지막으로모은시각: kst(G.at), 해외뉴스_개수: G.items.length, 해외_출처: G.provider,
         순위_마지막계산: kst(B.at), 순위_AI: B.ai || "-", 중요한순_10개: B.items.slice(0, 10).map((x, i) => `${i + 1}. [${x.score}점·${x.origin === "muse" ? "피비" : "해외"}] ${x.title}`),
       });

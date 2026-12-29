@@ -323,8 +323,8 @@ export async function museIngest(raw) {
   return { saved, total: items.length, ignored: (Array.isArray(raw) ? raw.length : 1) - list.length };
 }
 let museMem = null;
-export async function museItems() {
-  if (museMem && Date.now() - museMem.read < 60e3) return museMem;
+export async function museItems(fresh = false) {
+  if (!fresh && museMem && Date.now() - museMem.read < 15e3) return museMem;
   const f = await readDoc(MUSE_DOC);
   museMem = { read: Date.now(), at: Number(f.at) || 0, items: parseList(f.items) };
   return museMem;
@@ -339,9 +339,10 @@ export async function globalPool() {
   if (Date.now() - at >= 3600e3 || !items.length) {
     try {
       const g = await globalNews(40);
-      const ko = await translateTitles(g.items);
+      const ko = [];
+      for (let i = 0; i < g.items.length; i += 15) ko.push(...(await translateTitles(g.items.slice(i, i + 15)))); // 한 번에 15개씩 전부 한국어로
       const now = Date.now(), byUrl = new Map(items.map((x) => [x.url, x]));
-      for (const it of ko) if (!byUrl.has(it.url)) byUrl.set(it.url, { ...it, got: now, origin: "global" });
+      for (const it of ko) if (!byUrl.has(it.url) || (byUrl.get(it.url).lang === "en" && it.lang !== "en")) byUrl.set(it.url, { ...it, got: byUrl.get(it.url)?.got || now, origin: "global" });
       items = [...byUrl.values()].filter((x) => now - (x.got || 0) < 24 * 3600e3).sort((a, b) => b.got - a.got).slice(0, 200);
       at = now; provider = g.provider;
       await fsSet(GLOBAL_DOC, { items: JSON.stringify(items), at, provider, n: items.length });
