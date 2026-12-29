@@ -296,3 +296,101 @@ export async function globalNews(max = 10) {
   try { const items = await gdelt(max); if (items.length) return { items, provider: "GDELT" }; } catch (e) { console.error("gdelt", e.message); }
   return { items: await bbc(max), provider: "BBC" };
 }
+
+// ═════════════════ 뉴스 탭 (2026-12): 국내 = 피비(사용자의 뮤즈 AI)가 보내 주는 뉴스, 해외 = 서버가 1시간마다 모음 ═════════════════
+// 국내 뉴스는 이 서버가 직접 모으지 않는다(사용자 요청). 피비가 POST /api/news?ingest=1 로 보낸 것을 Firestore newsMuse/kr에 48시간치 쌓는다.
+// 해외 뉴스는 GDELT(막히면 BBC)를 1시간에 한 번 받아 제목을 한국어로 옮겨 newsGlobal/pool에 24시간치.
+// 30분에 한 번(또는 피비가 새로 보냈을 때) 둘을 합쳐 제미나이가 중요한 순서와 한두 문장 해설을 매겨 newsBoard/current에 둔다.
+const MUSE_DOC = "newsMuse/kr", GLOBAL_DOC = "newsGlobal/pool", BOARD_DOC = "newsBoard/current";
+const readDoc = async (path) => { const d = await fsReq(path); return d ? fromFs({ mapValue: { fields: d.fields || {} } }) : {}; };
+const parseList = (s) => { try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+const httpUrl = (u) => { try { const x = new URL(String(u)); return /^https?:$/.test(x.protocol) ? x.href : ""; } catch { return ""; } };
+
+// 피비가 보낸 뉴스 받기 → { saved, total }
+export async function museIngest(raw) {
+  const list = (Array.isArray(raw) ? raw : [raw]).slice(0, 50).map((x) => ({
+    title: clean(x?.title).slice(0, 200), url: httpUrl(x?.url || x?.link), source: clean(x?.source || x?.press || "").slice(0, 40) || "",
+    summary: clean(x?.summary || x?.description || "").slice(0, 600),
+    at: new Date(Number.isFinite(Date.parse(x?.publishedAt || x?.at)) ? Date.parse(x.publishedAt || x.at) : Date.now()).toISOString(),
+  })).filter((x) => x.title && x.url).map((x) => ({ ...x, source: x.source || source(x.url), got: Date.now(), origin: "muse" }));
+  const f = await readDoc(MUSE_DOC);
+  const byUrl = new Map(parseList(f.items).map((x) => [x.url, x]));
+  let saved = 0;
+  for (const it of list) { if (!byUrl.has(it.url)) saved++; byUrl.set(it.url, { ...byUrl.get(it.url), ...it }); }
+  const items = [...byUrl.values()].filter((x) => Date.now() - (x.got || 0) < 48 * 3600e3).sort((a, b) => b.got - a.got).slice(0, 300);
+  await fsSet(MUSE_DOC, { items: JSON.stringify(items), at: Date.now(), n: items.length });
+  museMem = null;
+  return { saved, total: items.length, ignored: (Array.isArray(raw) ? raw.length : 1) - list.length };
+}
+let museMem = null;
+export async function museItems() {
+  if (museMem && Date.now() - museMem.read < 60e3) return museMem;
+  const f = await readDoc(MUSE_DOC);
+  museMem = { read: Date.now(), at: Number(f.at) || 0, items: parseList(f.items) };
+  return museMem;
+}
+
+// 해외 뉴스 모아 두기 (1시간에 한 번 새로)
+let globalMem = null;
+export async function globalPool() {
+  if (globalMem && Date.now() - globalMem.read < 5 * 60e3 && Date.now() - globalMem.at < 3600e3) return globalMem;
+  const f = await readDoc(GLOBAL_DOC);
+  let items = parseList(f.items), at = Number(f.at) || 0, provider = f.provider || "";
+  if (Date.now() - at >= 3600e3 || !items.length) {
+    try {
+      const g = await globalNews(40);
+      const ko = await translateTitles(g.items);
+      const now = Date.now(), byUrl = new Map(items.map((x) => [x.url, x]));
+      for (const it of ko) if (!byUrl.has(it.url)) byUrl.set(it.url, { ...it, got: now, origin: "global" });
+      items = [...byUrl.values()].filter((x) => now - (x.got || 0) < 24 * 3600e3).sort((a, b) => b.got - a.got).slice(0, 200);
+      at = now; provider = g.provider;
+      await fsSet(GLOBAL_DOC, { items: JSON.stringify(items), at, provider, n: items.length });
+    } catch (e) { console.error("global pool", e.message); }
+  }
+  globalMem = { read: Date.now(), at, provider, items };
+  return globalMem;
+}
+
+// 중요도 순서 + 해설 (30분에 한 번, 피비가 새로 보냈으면 바로)
+const BOARD_SCHEMA = { type: "object", additionalProperties: false, required: ["items"], properties: { items: { type: "array", items: { type: "object", additionalProperties: false, required: ["i", "score", "why"],
+  properties: { i: { type: "integer" }, score: { type: "integer", description: "중요도 1~10" }, why: { type: "string", description: "2030에게 이 뉴스가 왜 중요한지 1~2문장 해설(존댓말, 쉬운 말, 기사에 없는 숫자 금지)" } } } } } };
+let boardMem = null, boardBusy = null;
+export async function newsBoard(force = false) {
+  if (!force && boardMem && Date.now() - boardMem.read < 60e3) return boardMem;
+  const [B, M] = await Promise.all([readDoc(BOARD_DOC), museItems()]);
+  const old = { at: Number(B.at) || 0, museAt: Number(B.museAt) || 0, items: parseList(B.items), ai: B.ai || "" };
+  if (!force && old.items.length && Date.now() - old.at < 30 * 60e3 && old.museAt >= M.at) { boardMem = { ...old, read: Date.now() }; return boardMem; }
+  if (boardBusy) return boardBusy;
+  boardBusy = (async () => {
+    const G = await globalPool().catch(() => ({ items: [] }));
+    const muse = M.items.filter((x) => Date.now() - (x.got || 0) < 36 * 3600e3).slice(0, 60);
+    const glob = G.items.slice(0, 30);
+    const cands = [...muse, ...glob];
+    let ranked = cands.map((it, i) => ({ ...it, score: it.origin === "muse" ? 5 : 4, why: "" })); // AI가 안 되면 피비 뉴스 먼저, 최신 순
+    let ai = "";
+    if (cands.length && (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY)) {
+      try {
+        const { generate } = await import("./_ai.js");
+        const text = cands.map((it, i) => `[${i}] (${it.origin === "muse" ? "국내" : "해외"} · ${it.source || ""}) ${it.title}${it.summary ? ` — ${it.summary.slice(0, 300)}` : ""}`).join("\n");
+        const out = await generate({ system: `너는 2030 대학생·사회초년생을 위한 경제 뉴스 편집자야. 아래 뉴스마다 중요도(1~10)와 해설을 매겨.
+- 중요도: 나라 경제·시장 전체·많은 사람의 돈(금리·환율·물가·증시·세금·집값·일자리)에 영향이 클수록, 정부의 새 정책·대책일수록, 여러 곳이 같은 일을 다룰수록 높게. 해외 증권사 목표가·특징주·광고성·연예 기사는 낮게.
+- 같은 사건을 다룬 뉴스가 여럿이면 가장 좋은 하나만 높게 주고 나머지는 2 이하로.
+- 해설(why): 무슨 일인지와 '나에게 어떤 의미인지'를 1~2문장, 존댓말·쉬운 말로. 제목·요약에 없는 숫자나 사실은 쓰지 마. 투자 권유(사라/팔아라)는 하지 마.
+- 모든 번호에 답해.`, text, schema: BOARD_SCHEMA, schemaName: "board", maxTokens: 4000, geminiOnly: true });
+        const got = new Map((JSON.parse(out.text).items || []).map((x) => [x.i, x]));
+        ranked = cands.map((it, i) => ({ ...it, score: Math.max(1, Math.min(10, Number(got.get(i)?.score) || 3)), why: String(got.get(i)?.why || "").slice(0, 240) }));
+        ai = out.ai;
+      } catch (e) { console.error("board ai", e.message); ai = "실패: " + String(e.message).slice(0, 120); }
+    }
+    ranked.sort((a, b) => b.score - a.score || (b.got || 0) - (a.got || 0));
+    // 같은 이야기는 하나만 (중심 낱말이 같거나 화제 낱말 2개 이상 겹치면) — AI가 놓친 중복도 한 번 더 거른다
+    const { topicDf, sameStory } = await import("./_policy.js");
+    const df = topicDf(ranked), items = [];
+    for (const it of ranked) if (!items.some((x) => sameStory(x, it, df))) items.push(it);
+    const board = { at: Date.now(), museAt: M.at, ai, items: items.slice(0, 60).map(({ title, url, source, summary, at, origin, score, why, orig }) => ({ title, url, source, summary, at, origin, score, why, orig })) };
+    await fsSet(BOARD_DOC, { ...board, items: JSON.stringify(board.items) }).catch((e) => console.error("board save", e.message));
+    boardMem = { ...board, read: Date.now() };
+    return boardMem;
+  })().finally(() => { boardBusy = null; });
+  return boardBusy;
+}

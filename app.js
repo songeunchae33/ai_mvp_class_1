@@ -210,7 +210,7 @@ let profile = loadProfile();
 const data = { market: null, news: null, newsFull: null, rates: null, calendar: [], benefitsApi: null, learn: null, brief: null, loading: false };
 const ui = {
   bubble: 0, q: "", sremote: [], searchOpen: false, sheet: null,
-  news: { tab: "issues", kwItems: {} }, letter: { text: "", loading: false, result: null, error: "" },
+  news: { tab: "top", kwItems: {} }, letter: { text: "", loading: false, result: null, error: "" },
   hideMoney: false, schedAll: false, learnTab: "all", learnOpen: null, learnSort: "hot", learnExpand: {}, benTab: "all",
   onb: { step: 0, draft: null }, search: { q: "", results: [], sample: false },
   ...loadUi(),
@@ -931,6 +931,7 @@ const LEARN_POP = ["solved", "review", "quiz"];
 function learnHead() { return tabHead("경제 공부"); }
 const TABS = [
   ["home", "홈", `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10.5 12 4l8.5 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-5.5h-5v5.5H5A1.5 1.5 0 0 1 3.5 19z"/></svg>`],
+  ["news", "뉴스", `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h10A1.5 1.5 0 0 1 17 5.5V19a1 1 0 0 0 1 1H6a2 2 0 0 1-2-2z"/><path d="M17 8h2.5A.5.5 0 0 1 20 8.5V19a1 1 0 0 1-2 1"/><path d="M7.5 8h6M7.5 11.5h6M7.5 15h4"/></svg>`],
   ["learn", "경제 공부", `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></svg>`],
   ["ledger", "내 돈", `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/><path d="M7 6V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1"/></svg>`],
   ["invest", "모의투자", `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 19h16"/><path d="M5 15l4-4 3 3 6-7"/><path d="M15 7h3v3"/></svg>`],
@@ -942,7 +943,7 @@ function moneySeg() {
   return `<div class="sortbar seg4" role="tablist" aria-label="내 돈 보기">${b("ledger", "ledgerTab", "rec", "기록")}${b("ledger", "ledgerTab", "stat", "통계")}${b("assets", "assetTab", "analysis", "분석")}${b("assets", "assetTab", "invest", "자산")}</div>`;
 }
 function tabBar(r) {
-  const cur = ["money", "assets"].includes(r) ? "ledger" : ["news", "letters"].includes(r) ? "learn" : ["schedule", "benefits", "layout", "watch"].includes(r) ? "home" : r;
+  const cur = ["money", "assets"].includes(r) ? "ledger" : ["news", "letters"].includes(r) ? "news" : ["schedule", "benefits", "layout", "watch"].includes(r) ? "home" : r;
   const T = shownTabs(), tn = tutNext()?.tab; // 기타 → 아래 탭 고르기에서 없앤 탭은 빼고, 튜토리얼 중이면 갈 탭을 반짝
   return `<nav class="tabbar" aria-label="주요 메뉴" style="grid-template-columns:repeat(${T.length}, minmax(0, 1fr))">${T.map(([id, label, icon]) =>
     `<button class="${cur === id ? "on" : ""}${tn === id && cur !== id ? " tut-pulse" : ""}" data-act="tab" data-t="${id}" ${cur === id ? 'aria-current="page"' : ""}>${icon}<span>${label}</span></button>`).join("")}</nav>`;
@@ -1646,7 +1647,8 @@ function layout() {
 function drawerMenu() {
   // 아래 탭과 같은 다섯 묶음 + 내 정보. 홈 칸 하나하나(지수·뉴스 등)는 홈에서 바로 보이니 빼서 목차를 짧게
   return [
-    { title: "홈", route: "home", items: [["홈 첫 화면", "home", ""], ["나를 위한 일정", "schedule", ""], ["우리 지역 혜택", "benefits", ""], ["뉴스 · 쉽게 풀이", "news", ""], ["뉴스레터 TOP 5", "letters", ""], ["홈 화면 꾸미기", "layout", ""]] },
+    { title: "홈", route: "home", items: [["홈 첫 화면", "home", ""], ["나를 위한 일정", "schedule", ""], ["우리 지역 혜택", "benefits", ""], ["홈 화면 꾸미기", "layout", ""]] },
+    { title: "뉴스", route: "news", items: [["중요한 순 뉴스 · 해설", "news", ""], ["뉴스 쉽게 풀이", "news", ""], ["뉴스레터 TOP 5", "letters", ""]] },
     { title: "경제 공부", route: "learn", items: [["경제 개념 · 퀴즈", "learn", ""], ["푼 문제", "solved", ""], ["복습할 문제", "review", ""], ["관심 종목", "watch", ""]] },
     { title: "내 돈", route: "ledger", items: [["가계부 기록하기", "ledger", "m-capture"], ["지출 통계 · 달력", "ledger", "m-summary"], ["자산 · 대출 입력", "assets", "sec-assets"], ["목표 저축", "assets", "sec-goals"], ["투자 점검", "assets", "sec-invcheck"], ["소비 분석 · 머니 프로필", "assets", "sec-analysis"]] },
     { title: "모의투자", route: "invest", items: [["내 가상 자산 · 주식 시장", "invest", ""]] },
@@ -1707,21 +1709,32 @@ function homePreview() {
 function viewNews() {
   const f = data.newsFull;
   const N = ui.news;
+  if (!["top", "foryou", "global", "brief"].includes(N.tab) && !N.tab.startsWith("tag:") && !N.tab.startsWith("kw:")) N.tab = "top"; // 예전 칸(오늘의 이슈)은 중요한 순으로
   const tags = [...new Set((f?.forYou || []).map((x) => x.tag))];
   const kws = data.news?.keywords || [];
   const kwTabs = [...new Set([...kws, ...(N.tab.startsWith("kw:") ? [N.tab.slice(3)] : [])])];
-  const tabs = [["brief", "쉽게 풀이"], ["foryou", "나를 위한 뉴스"], ["issues", "오늘의 이슈"], ["global", "해외 뉴스"], ...tags.map((t) => ["tag:" + t, t]), ...kwTabs.map((k) => ["kw:" + k, "#" + k])];
+  const tabs = [["top", "중요한 순"], ["foryou", "나를 위한 뉴스"], ["global", "해외 뉴스"], ["brief", "쉽게 풀이"], ...tags.map((t) => ["tag:" + t, t]), ...kwTabs.map((k) => ["kw:" + k, "#" + k])];
   let items = null;
   if (N.tab.startsWith("kw:")) items = N.kwItems[N.tab.slice(3)];
-  else if (f) items = N.tab === "issues" ? f.issues : N.tab === "foryou" ? f.forYou : N.tab === "global" ? f.global || [] : (f.forYou || []).filter((x) => "tag:" + x.tag === N.tab);
+  else if (f) items = N.tab === "top" ? f.board || [] : N.tab === "foryou" ? f.forYou : N.tab === "global" ? f.global || [] : (f.forYou || []).filter((x) => "tag:" + x.tag === N.tab);
   const letters = [...LETTERS.filter((l) => profile.letters.includes(l.id)), ...profile.customLetters];
-  return `${pageHead("뉴스", f?.sample ? `<span class="badge b-sample" style="margin-left:8px">예시 데이터</span>` : "")}
+  const when = f?.boardAt ? `${ago(new Date(f.boardAt).toISOString())} 정리` : "";
+  const empty = N.tab === "top" && f && !f.museCount ? `<p class="hint">피비(뮤즈 AI)가 보낸 국내 뉴스가 아직 없어요. 해외 뉴스만 보여요.</p>` : "";
+  return `${tabHead("뉴스")}
   <main class="scroll">
     <div class="tabs" role="tablist">${tabs.map(([id, label]) => `<button class="chip ${N.tab === id ? "on" : ""}" role="tab" aria-selected="${N.tab === id}" data-act="news-tab" data-t="${esc(id)}">${esc(label)}</button>`).join("")}</div>
-    ${N.tab === "brief" ? viewBrief() : `<section class="card"><div class="news">${items ? newsList(items, N.tab === "issues") || `<p class="hint">뉴스가 없어요</p>` : `<p class="hint">불러오는 중…</p>`}</div></section>`}
+    ${N.tab === "brief" ? viewBrief() : `<section class="card">${N.tab === "top" ? `<div class="sec-title"><h2>지금 중요한 뉴스</h2><span>${esc(when)}</span></div>${empty}` : ""}<div class="news">${items ? boardList(items, N.tab === "top") || `<p class="hint">뉴스가 없어요</p>` : `<p class="hint">불러오는 중…</p>`}</div></section>`}
     ${letters.length ? `<div class="chips"><span class="hint">구독 중</span>${letters.map((l) => `<a class="chip small" href="${href(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ${ICON.out}</a>`).join("")}</div>` : ""}
-    <p class="foot">제목을 누르면 언론사 원문으로 이동해요. 국내 뉴스는 ${esc((f?.providers || []).filter((x) => x !== "GDELT" && x !== "BBC").join("·") || "NewsData·정책브리핑")}에서, 해외 뉴스는 ${esc((f?.providers || []).includes("BBC") ? "BBC 경제 뉴스" : "GDELT(전 세계 뉴스 목록)")}에서 제목과 링크만 가져와요. 해외 뉴스 제목은 AI가 한국어로 옮긴 거예요.</p>
+    <p class="foot">국내 뉴스는 피비(나의 뮤즈 AI)가 보내 준 것, 해외 뉴스는 GDELT·BBC에서 1시간마다 모은 거예요(제목은 AI가 한국어로). 30분마다 AI가 중요한 순서와 해설을 다시 매겨요. 제목을 누르면 원문으로 이동해요. 해설은 참고용이에요.</p>
   </main>`;
+}
+// 뉴스 목록 + 해설 (중요한 순 칸은 번호와 중요도 점수)
+function boardList(items, ranked) {
+  return (items || []).map((it, i) => `<a href="${href(it.url)}" target="_blank" rel="noopener">
+      ${ranked ? `<span class="no">${i + 1}</span>` : ""}
+      <div style="flex:1;min-width:0"><div class="t">${esc(it.title)}</div>
+        ${it.why ? `<p style="margin:4px 0 0;font-size:calc(13px * var(--fs, 1));line-height:1.55;color:var(--ink)">${mascot(16)} ${esc(it.why)}</p>` : ""}
+        <div class="m">${it.tag ? `<span class="badge b-green">${esc(it.tag)}</span>` : ""}${it.origin ? `<span class="badge ${it.origin === "muse" ? "b-down" : "b-flat"}">${it.origin === "muse" ? "피비" : "해외"}</span>` : ""}<span>${esc(it.source || "")}</span>${it.at ? `<span>· ${ago(it.at)}</span>` : ""}</div></div></a>`).join("");
 }
 
 function briefCards(b) {
@@ -1760,7 +1773,8 @@ async function openNews(tab) {
   if (location.hash !== "#news") location.hash = "#news"; else render();
   const jobs = [];
   if (tab === "brief" && !data.brief) loadBrief(); // AI 풀이는 볼 때만 만든다 (비용 절약)
-  if (!data.newsFull) {
+  if (!data.newsFull || Date.now() - (data.newsFullGot || 0) > 5 * 60e3) { // 5분 지나면 새로 (순위는 서버가 30분마다·피비가 보내면 바로 바꿈)
+    data.newsFullGot = Date.now();
     const interests = myInterests(6).join(",");
     jobs.push(getJson(`/api/news?full=1&interests=${encodeURIComponent(interests)}`).then((j) => (data.newsFull = keepForYou("full", interests, j))).catch(() => (data.newsFull = keepForYou("full", interests, { issues: [], forYou: [] }))));
   }
@@ -5997,7 +6011,7 @@ function tutDone(id) {
 }
 function tabsOff() { return (profile?.tabsOff || []).filter((t) => OPT_TABS.includes(t)); }
 function shownTabs() { return TABS.filter(([id]) => !tabsOff().includes(id)); }
-function tabGroup(r) { return ["money", "assets", "ledger"].includes(r) ? "ledger" : ["learn", "solved", "review", "quiz", "news", "letters"].includes(r) ? "learn" : r === "invest" ? "invest" : "home"; }
+function tabGroup(r) { return ["money", "assets", "ledger"].includes(r) ? "ledger" : ["news", "letters"].includes(r) ? "news" : ["learn", "solved", "review", "quiz"].includes(r) ? "learn" : r === "invest" ? "invest" : "home"; }
 // 화면 아래 루미 안내 카드 (팝업·답변 창·목차가 열려 있으면 숨김)
 function viewTutCoach(r) {
   const s = tutNext();
@@ -6096,7 +6110,7 @@ document.addEventListener("click", async (e) => {
     case "next-line": ui.bubble++; render(); break;
     case "focus-ask": window.scrollTo(0, 0); document.getElementById("q")?.focus(); break;
     case "ask": askAi(el.dataset.q); break;
-    case "news-more": openNews("brief"); break; // 더보기를 누르면 쉽게 풀이부터
+    case "news-more": openNews("top"); break; // 더보기를 누르면 중요한 순부터
     case "news-brief": openNews("brief"); break;
     case "news-foryou": openNews("foryou"); break;
     case "letter-brief": {
@@ -6368,7 +6382,7 @@ document.addEventListener("click", async (e) => {
     case "toggle-hide": ui.hideMoney = !ui.hideMoney; saveUi(); render(); break;
     case "save-my": saveMy(); break;
     case "go-money": ui.capture = null; go("#ledger"); break;
-    case "tab": ui.drawer = false; go(el.dataset.t === "home" ? "#home" : "#" + el.dataset.t); break;
+    case "tab": ui.drawer = false; if (el.dataset.t === "news") { openNews(ui.news.tab || "top"); break; } go(el.dataset.t === "home" ? "#home" : "#" + el.dataset.t); break;
     case "money-kind": ui.moneyKind = el.dataset.v; ui.moneyFb = lastFb(el.dataset.v); render(); break;
     case "money-all": ui.moneyAll = true; render(); break;
     case "cap-cancel": ui.capture = null; render(); break;
