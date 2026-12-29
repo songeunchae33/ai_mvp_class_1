@@ -353,13 +353,15 @@ export async function globalPool() {
 }
 
 // 중요도 순서 + 해설 (30분에 한 번, 피비가 새로 보냈으면 바로)
-const BOARD_SCHEMA = { type: "object", additionalProperties: false, required: ["items"], properties: { items: { type: "array", items: { type: "object", additionalProperties: false, required: ["i", "score", "why"],
-  properties: { i: { type: "integer" }, score: { type: "integer", description: "중요도 1~10" }, why: { type: "string", description: "2030에게 이 뉴스가 왜 중요한지 1~2문장 해설(존댓말, 쉬운 말, 기사에 없는 숫자 금지)" } } } } } };
+const BOARD_SCHEMA = { type: "object", additionalProperties: false, required: ["items"], properties: { items: { type: "array", items: { type: "object", additionalProperties: false, required: ["i", "score", "why", "topic", "story"],
+  properties: { i: { type: "integer" }, score: { type: "integer", description: "중요도 1~10" },
+    topic: { type: "string", description: "큰 주제 이름 2~8자 (같은 흐름의 뉴스는 반드시 똑같은 이름. 예: 쿠바 전쟁, 트럼프 관세, 증안펀드, 가계대출 금리)" },
+    story: { type: "string", description: "구체적인 사건 이름 4~16자 (같은 사건을 다룬 기사는 반드시 똑같은 이름. 예: 호르무즈 해협 봉쇄, 증안펀드 10조 투입 결정)" }, why: { type: "string", description: "2030에게 이 뉴스가 왜 중요한지 1~2문장 해설(존댓말, 쉬운 말, 기사에 없는 숫자 금지)" } } } } } };
 let boardMem = null, boardBusy = null;
 export async function newsBoard(force = false) {
   if (!force && boardMem && Date.now() - boardMem.read < 60e3) return boardMem;
   const [B, M] = await Promise.all([readDoc(BOARD_DOC), museItems()]);
-  const old = { at: Number(B.at) || 0, museAt: Number(B.museAt) || 0, items: parseList(B.items), ai: B.ai || "" };
+  const old = { at: Number(B.at) || 0, museAt: Number(B.museAt) || 0, items: parseList(B.items), topics: parseList(B.topics), ai: B.ai || "" };
   if (!force && old.items.length && Date.now() - old.at < 30 * 60e3 && old.museAt >= M.at) { boardMem = { ...old, read: Date.now() }; return boardMem; }
   if (boardBusy) return boardBusy;
   boardBusy = (async () => {
@@ -375,21 +377,40 @@ export async function newsBoard(force = false) {
         const text = cands.map((it, i) => `[${i}] (${it.origin === "muse" ? "국내" : "해외"} · ${it.source || ""}) ${it.title}${it.summary ? ` — ${it.summary.slice(0, 300)}` : ""}`).join("\n");
         const out = await generate({ system: `너는 2030 대학생·사회초년생을 위한 경제 뉴스 편집자야. 아래 뉴스마다 중요도(1~10)와 해설을 매겨.
 - 중요도: 나라 경제·시장 전체·많은 사람의 돈(금리·환율·물가·증시·세금·집값·일자리)에 영향이 클수록, 정부의 새 정책·대책일수록, 여러 곳이 같은 일을 다룰수록 높게. 해외 증권사 목표가·특징주·광고성·연예 기사는 낮게.
-- 같은 사건을 다룬 뉴스가 여럿이면 가장 좋은 하나만 높게 주고 나머지는 2 이하로.
+- topic(큰 주제)과 story(구체 사건)를 붙여. 같은 흐름(예: 쿠바 전쟁과 호르무즈 해협·유가 영향)은 같은 topic, 같은 사건을 다룬 기사끼리는 같은 story 이름을 글자 하나 다르지 않게 똑같이 써. 국내·해외 기사라도 같은 사건이면 같은 이름.
+- 중요도는 사건(story) 기준으로 매겨: 같은 story의 기사들은 같은 점수.
 - 해설(why): 무슨 일인지와 '나에게 어떤 의미인지'를 1~2문장, 존댓말·쉬운 말로. 제목·요약에 없는 숫자나 사실은 쓰지 마. 투자 권유(사라/팔아라)는 하지 마.
-- 모든 번호에 답해.`, text, schema: BOARD_SCHEMA, schemaName: "board", maxTokens: 4000, geminiOnly: true });
+- 모든 번호에 답해.`, text, schema: BOARD_SCHEMA, schemaName: "board", maxTokens: 8000, geminiOnly: true });
         const got = new Map((JSON.parse(out.text).items || []).map((x) => [x.i, x]));
-        ranked = cands.map((it, i) => ({ ...it, score: Math.max(1, Math.min(10, Number(got.get(i)?.score) || 3)), why: String(got.get(i)?.why || "").slice(0, 240) }));
+        ranked = cands.map((it, i) => ({ ...it, score: Math.max(1, Math.min(10, Number(got.get(i)?.score) || 3)), why: String(got.get(i)?.why || "").slice(0, 240),
+          topic: String(got.get(i)?.topic || "").trim().slice(0, 16), story: String(got.get(i)?.story || "").trim().slice(0, 30) }));
         ai = out.ai;
       } catch (e) { console.error("board ai", e.message); ai = "실패: " + String(e.message).slice(0, 120); }
     }
     ranked.sort((a, b) => b.score - a.score || (b.got || 0) - (a.got || 0));
-    // 같은 이야기는 하나만 (중심 낱말이 같거나 화제 낱말 2개 이상 겹치면) — AI가 놓친 중복도 한 번 더 거른다
-    const { topicDf, sameStory } = await import("./_policy.js");
-    const df = topicDf(ranked), items = [];
-    for (const it of ranked) if (!items.some((x) => sameStory(x, it, df))) items.push(it);
-    const board = { at: Date.now(), museAt: M.at, ai, items: items.slice(0, 60).map(({ title, url, source, summary, at, origin, score, why, orig }) => ({ title, url, source, summary, at, origin, score, why, orig })) };
-    await fsSet(BOARD_DOC, { ...board, items: JSON.stringify(board.items) }).catch((e) => console.error("board save", e.message));
+    // 묶기: 같은 사건(story)은 기사 하나만 보여 주고 나머지는 related로. 큰 주제(topic)는 탭과 「중요한 순」의 '한 주제 하나'에 쓴다.
+    // AI가 이름을 못 붙였거나 실패했으면 낱말로: 화제 낱말 2개 이상 겹치거나 중심 낱말이 같으면 같은 사건, 중심 낱말을 주제로
+    const { topicDf, sameStory, centralWord } = await import("./_policy.js");
+    const df = topicDf(ranked), key = (x) => String(x || "").replace(/[\s·,.'"‘’“”()\[\]-]/g, "");
+    const stories = [];
+    for (const it of ranked) {
+      const st = stories.find((g) => (it.story && key(g.story) === key(it.story)) || sameStory(g.items[0], it, df));
+      if (st) st.items.push(it);
+      else stories.push({ story: it.story || it.title.slice(0, 16), topic: it.topic || centralWord(it, df) || "기타", items: [it] });
+    }
+    const slim = ({ title, url, source, at, origin, orig }) => ({ title, url, source, at, origin, orig });
+    const items = stories.map((g) => {
+      const its = [...g.items].sort((a, b) => b.score - a.score || (a.origin === "muse" ? -1 : 0) - (b.origin === "muse" ? -1 : 0) || (b.got || 0) - (a.got || 0));
+      const r = its[0];
+      return { title: r.title, url: r.url, source: r.source, summary: r.summary, at: r.at, origin: r.origin, orig: r.orig, why: r.why, score: Math.max(...its.map((x) => x.score)),
+        topic: g.topic, story: g.story, related: its.slice(1, 12).map(slim) };
+    }).sort((a, b) => b.score - a.score || b.related.length - a.related.length);
+    // 주제 목록(탭): 같은 주제 이름끼리 묶어 기사 수·가장 높은 점수
+    const T = new Map();
+    for (const it of items) { const k = key(it.topic); const t = T.get(k) || { name: it.topic, n: 0, stories: 0, score: 0 }; t.n += 1 + it.related.length; t.stories++; t.score = Math.max(t.score, it.score); T.set(k, t); }
+    const topics = [...T.values()].sort((a, b) => b.score - a.score || b.n - a.n);
+    const board = { at: Date.now(), museAt: M.at, ai, topics, items: items.slice(0, 60) };
+    await fsSet(BOARD_DOC, { ...board, items: JSON.stringify(board.items), topics: JSON.stringify(topics) }).catch((e) => console.error("board save", e.message));
     boardMem = { ...board, read: Date.now() };
     return boardMem;
   })().finally(() => { boardBusy = null; });

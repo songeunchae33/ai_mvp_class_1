@@ -1324,6 +1324,24 @@
     .news a p { font-size: 15px !important; line-height: 1.65 !important; }
     .news a .m { font-size: 13px; }
   }
+
+  /* 뉴스: 같은 사건 기사 묶음 (PC는 마우스를 올리면 펼침, 휴대폰은 버튼) */
+  .nitem { border-bottom: 1px solid var(--line); }
+  .nitem:last-child { border-bottom: none; }
+  .news .nitem > a { border-bottom: none !important; }
+  .nrel { display: none; margin: 0 0 10px 28px; padding: 6px 12px; border-left: 3px solid #DCE5FB; background: #F5F8FF; border-radius: 0 12px 12px 0; }
+  .news .nrel a { display: flex; flex-direction: column; gap: 2px; padding: 8px 0 !important; border-bottom: 1px dashed var(--line) !important; }
+  .news .nrel a:last-child { border-bottom: none !important; }
+  .nrel .t { font-size: calc(14px * var(--fs, 1)) !important; font-weight: 500; }
+  .nrel .m { display: flex; gap: 4px; align-items: center; font-size: calc(12px * var(--fs, 1)); color: var(--sub); }
+  .nrel-n { color: var(--blue, #245296); font-weight: 600; }
+  .nrel-btn { margin: -2px 0 10px 28px; border: none; background: #EAF0FF; color: var(--blue, #245296); font-size: calc(12px * var(--fs, 1)); font-weight: 700; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+  .nitem.open .nrel { display: block; }
+  @media (hover: hover) and (pointer: fine) {
+    .nrel-btn { display: none; }
+    .nitem:hover .nrel { display: block; }
+    .nitem:hover { background: rgba(234, 240, 255, 0.35); border-radius: 12px; }
+  }
 </style>
 </head>
 <body>

@@ -67,7 +67,8 @@ export default async function handler(req, res) {
         지금: kst(Date.now()), 피비_마지막으로보낸시각: kst(M.at) || "아직 받은 적 없어요", 피비뉴스_쌓인개수: M.items.length,
         피비_마지막시도: last ? `${kst(last.at)} · ${last.status} · ${last.msg}${last.query ? "" : " (주소에 ?ingest=1 없음)"}${last.auth ? "" : " (토큰 머리글 없음)"}` : "우리 서버에 들어온 시도가 없어요 (주소를 확인해 주세요)",
         해외_마지막으로모은시각: kst(G.at), 해외뉴스_개수: G.items.length, 해외_출처: G.provider,
-        순위_마지막계산: kst(B.at), 순위_AI: B.ai || "-", 중요한순_10개: B.items.slice(0, 10).map((x, i) => `${i + 1}. [${x.score}점·${x.origin === "muse" ? "피비" : "해외"}] ${x.title}`),
+        순위_마지막계산: kst(B.at), 순위_AI: B.ai || "-", 중요한순_10개: B.items.slice(0, 10).map((x, i) => `${i + 1}. [${x.score}점·${x.origin === "muse" ? "피비" : "해외"}·${x.topic || "-"}${x.related?.length ? `·관련 ${x.related.length}` : ""}] ${x.title}`),
+        주제: (B.topics || []).slice(0, 12).map((t) => `${t.name}(${t.n})`).join(" · "),
       });
     } catch (e) { return res.status(200).json({ 오류: String(e.message).slice(0, 200) }); }
   }
@@ -94,7 +95,7 @@ export default async function handler(req, res) {
     const want = full ? 20 : 3;
     cache(res, 300); // 5분마다 다시 (순위 자체는 30분마다·피비가 보내면 바로 바뀜)
     res.status(200).json({
-      board: full ? board : board.slice(0, 10), boardAt: B.at, museCount: muse.length,
+      board: full ? board : board.slice(0, 10), topics: (B.topics || []).slice(0, 12), boardAt: B.at, museCount: muse.length,
       issues: muse.slice(0, full ? 15 : 3), forYou: pickForYou(board, interests, want), global: global.slice(0, full ? 15 : 3),
       keywords: keywords(board), providers: ["피비(뮤즈 AI)", "GDELT·BBC"],
     });

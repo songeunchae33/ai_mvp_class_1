@@ -1709,32 +1709,50 @@ function homePreview() {
 function viewNews() {
   const f = data.newsFull;
   const N = ui.news;
-  if (!["top", "foryou", "global", "brief"].includes(N.tab) && !N.tab.startsWith("tag:") && !N.tab.startsWith("kw:")) N.tab = "top"; // 예전 칸(오늘의 이슈)은 중요한 순으로
-  const tags = [...new Set((f?.forYou || []).map((x) => x.tag))];
-  const kws = data.news?.keywords || [];
-  const kwTabs = [...new Set([...kws, ...(N.tab.startsWith("kw:") ? [N.tab.slice(3)] : [])])];
-  const tabs = [["top", "중요한 순"], ["foryou", "나를 위한 뉴스"], ["global", "해외 뉴스"], ["brief", "쉽게 풀이"], ...tags.map((t) => ["tag:" + t, t]), ...kwTabs.map((k) => ["kw:" + k, "#" + k])];
-  let items = null;
-  if (N.tab.startsWith("kw:")) items = N.kwItems[N.tab.slice(3)];
-  else if (f) items = N.tab === "top" ? f.board || [] : N.tab === "foryou" ? f.forYou : N.tab === "global" ? f.global || [] : (f.forYou || []).filter((x) => "tag:" + x.tag === N.tab);
+  const board = f?.board || [];
+  // 주제 탭: 기사가 2개 이상 묶인 큰 주제 6개까지 (예: 쿠바 전쟁 · 증안펀드)
+  const topics = (f?.topics || []).filter((t) => t.n >= 2).slice(0, 6);
+  if (!["top", "brief"].includes(N.tab) && !(N.tab.startsWith("topic:") && topics.some((t) => "topic:" + t.name === N.tab))) N.tab = "top";
+  const tabs = [["top", "중요한 순"], ...topics.map((t) => ["topic:" + t.name, t.name]), ["brief", "쉽게 풀이"]];
+  let list = null;
+  if (f) {
+    if (N.tab === "top") { // 한 주제는 하나만: 그 주제의 가장 중요한 사건을 대표로, 같은 주제의 다른 기사는 관련 기사로 묶음
+      const seen = new Map();
+      for (const it of board) {
+        if (!seen.has(it.topic)) seen.set(it.topic, { it, rel: [...(it.related || [])] });
+        else seen.get(it.topic).rel.push({ title: it.title, url: it.url, source: it.source, at: it.at, origin: it.origin }, ...(it.related || []));
+      }
+      list = [...seen.values()].map(({ it, rel }) => ({ ...it, rel }));
+    } else if (N.tab.startsWith("topic:")) list = board.filter((x) => x.topic === N.tab.slice(6)).map((x) => ({ ...x, rel: x.related || [] }));
+  }
   const letters = [...LETTERS.filter((l) => profile.letters.includes(l.id)), ...profile.customLetters];
   const when = f?.boardAt ? `${ago(new Date(f.boardAt).toISOString())} 정리` : "";
   const empty = N.tab === "top" && f && !f.museCount ? `<p class="hint">피비(뮤즈 AI)가 보낸 국내 뉴스가 아직 없어요. 해외 뉴스만 보여요.</p>` : "";
+  const title = N.tab === "top" ? "지금 중요한 뉴스" : N.tab.slice(6);
   return `${tabHead("뉴스")}
   <main class="scroll">
     <div class="tabs" role="tablist">${tabs.map(([id, label]) => `<button class="chip ${N.tab === id ? "on" : ""}" role="tab" aria-selected="${N.tab === id}" data-act="news-tab" data-t="${esc(id)}">${esc(label)}</button>`).join("")}</div>
-    ${N.tab === "brief" ? viewBrief() : `<section class="card">${N.tab === "top" ? `<div class="sec-title"><h2>지금 중요한 뉴스</h2><span>${esc(when)}</span></div>${empty}` : ""}<div class="news">${items ? boardList(items, N.tab === "top") || `<p class="hint">뉴스가 없어요</p>` : `<p class="hint">불러오는 중…</p>`}</div></section>`}
+    ${N.tab === "brief" ? viewBrief() : `<section class="card"><div class="sec-title"><h2>${esc(title)}</h2><span>${esc(when)}</span></div>${empty}<div class="news">${list ? boardList(list, N.tab === "top") || `<p class="hint">뉴스가 없어요</p>` : `<p class="hint">불러오는 중…</p>`}</div>
+      <p class="hint" style="margin:8px 0 0">같은 사건 기사는 하나로 묶었어요. ${matchMedia("(hover: hover)").matches ? "마우스를 올리면" : "「관련 기사」를 누르면"} 묶인 기사가 보여요.</p></section>`}
     ${letters.length ? `<div class="chips"><span class="hint">구독 중</span>${letters.map((l) => `<a class="chip small" href="${href(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ${ICON.out}</a>`).join("")}</div>` : ""}
-    <p class="foot">국내 뉴스는 피비(나의 뮤즈 AI)가 보내 준 것, 해외 뉴스는 GDELT·BBC에서 1시간마다 모은 거예요(제목은 AI가 한국어로). 30분마다 AI가 중요한 순서와 해설을 다시 매겨요. 제목을 누르면 원문으로 이동해요. 해설은 참고용이에요.</p>
+    <p class="foot">국내 뉴스는 피비(나의 뮤즈 AI)가 보내 준 것, 해외 뉴스는 GDELT·BBC에서 1시간마다 모은 거예요(제목은 AI가 한국어로). 30분마다 AI가 중요한 순서·해설·주제를 다시 매겨요. 제목을 누르면 원문으로 이동해요. 해설은 참고용이에요.</p>
   </main>`;
 }
-// 뉴스 목록 + 해설 (중요한 순 칸은 번호와 중요도 점수)
+// 뉴스 한 줄 + 묶인 관련 기사 (PC: 마우스를 올리면 펼침, 휴대폰: 「관련 기사 n개」를 눌러 펼침)
 function boardList(items, ranked) {
-  return (items || []).map((it, i) => `<a href="${href(it.url)}" target="_blank" rel="noopener">
-      ${ranked ? `<span class="no">${i + 1}</span>` : ""}
-      <div style="flex:1;min-width:0"><div class="t">${esc(it.title)}</div>
-        ${it.why ? `<p style="margin:4px 0 0;font-size:calc(13px * var(--fs, 1));line-height:1.55;color:var(--ink)">${mascot(16)} ${esc(it.why)}</p>` : ""}
-        <div class="m">${it.tag ? `<span class="badge b-green">${esc(it.tag)}</span>` : ""}${it.origin ? `<span class="badge ${it.origin === "muse" ? "b-down" : "b-flat"}">${it.origin === "muse" ? "피비" : "해외"}</span>` : ""}<span>${esc(it.source || "")}</span>${it.at ? `<span>· ${ago(it.at)}</span>` : ""}</div></div></a>`).join("");
+  const meta = (it) => `${it.origin ? `<span class="badge ${it.origin === "muse" ? "b-down" : "b-flat"}">${it.origin === "muse" ? "피비" : "해외"}</span>` : ""}<span>${esc(it.source || "")}</span>${it.at ? `<span>· ${ago(it.at)}</span>` : ""}`;
+  return (items || []).map((it, i) => {
+    const rel = it.rel || [];
+    return `<div class="nitem">
+      <a href="${href(it.url)}" target="_blank" rel="noopener">
+        ${ranked ? `<span class="no">${i + 1}</span>` : ""}
+        <div style="flex:1;min-width:0"><div class="t">${esc(it.title)}</div>
+          ${it.why ? `<p style="margin:4px 0 0;font-size:calc(13px * var(--fs, 1));line-height:1.55;color:var(--ink)">${mascot(16)} ${esc(it.why)}</p>` : ""}
+          <div class="m">${it.topic ? `<span class="badge b-green">${esc(it.topic)}</span>` : ""}${meta(it)}${rel.length ? `<span class="nrel-n">· 관련 기사 ${rel.length}개</span>` : ""}</div></div></a>
+      ${rel.length ? `<button class="nrel-btn" data-act="news-rel" data-n="${rel.length}" aria-expanded="false">관련 기사 ${rel.length}개 보기</button>
+        <div class="nrel">${rel.map((r) => `<a href="${href(r.url)}" target="_blank" rel="noopener"><span class="t">${esc(r.title)}</span><span class="m">${meta(r)}</span></a>`).join("")}</div>` : ""}
+    </div>`;
+  }).join("");
 }
 
 function briefCards(b) {
@@ -6129,6 +6147,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "news-tab": openNews(el.dataset.t); break;
+    case "news-rel": { const box = el.closest(".nitem"); const on = box?.classList.toggle("open"); el.setAttribute("aria-expanded", String(!!on)); el.textContent = on ? "관련 기사 접기" : `관련 기사 ${el.dataset.n}개 보기`; break; }
     case "add-watch-s": {
       const v = el.dataset.v;
       if (profile.watch.length >= 10) { toast("관심 종목은 10개까지예요"); break; }
