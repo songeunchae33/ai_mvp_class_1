@@ -1300,6 +1300,30 @@
     #h-impact .strip { flex-direction: column; overflow: visible; }
     #h-impact .impact { width: auto; flex-shrink: 1; }
   }
+
+  /* ═══ PC 화면(모니터·노트북, 너비 1024px 이상): 탭 구성은 그대로, 아래 탭 → 왼쪽 세로 메뉴, 카드는 두 줄로 넓게 (2026-12) ═══ */
+  @media (min-width: 1024px) {
+    body { background: #EEF1FB; }
+    .phone { max-width: 1280px; padding-left: 240px; }
+    .tabbar { top: 0; bottom: 0; left: max(0px, calc(50vw - 640px)); width: 224px; max-width: none; transform: none;
+      display: flex !important; flex-direction: column; gap: 4px; padding: 76px 14px 24px; border-top: none; border-right: 1px solid var(--line); background: rgba(255, 255, 255, 0.85); }
+    .tabbar::before { content: "나만의 경제"; position: absolute; top: 24px; left: 26px; font-size: 20px; font-weight: 800; color: var(--blue, #245296); }
+    .tabbar button { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 48px; padding: 0 16px; border-radius: 14px; font-size: 16px; }
+    .tabbar button:hover { background: #F2F5FD; }
+    .tabbar button.on { background: #EAF0FF; }
+    .scroll { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px; padding: 8px 32px 48px !important; }
+    .scroll > * { grid-column: 1 / -1; min-width: 0; }
+    .scroll > section.card, .scroll > .card { grid-column: auto; }
+    .scroll > section.card:only-of-type { grid-column: 1 / -1; }
+    .top, .page-head { padding-left: 32px; padding-right: 24px; }
+    .modal { max-width: 560px; }
+    .toast { bottom: 40px; }
+    .savebar { bottom: 0 !important; }
+    .drawer-back { padding-left: max(0px, calc(50vw - 640px)) !important; }
+    .news a .t, .news .t { font-size: 18px; line-height: 1.5; }
+    .news a p { font-size: 15px !important; line-height: 1.65 !important; }
+    .news a .m { font-size: 13px; }
+  }
 </style>
 </head>
 <body>
