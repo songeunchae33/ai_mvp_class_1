@@ -9,6 +9,10 @@
     {
       "path": "/api/market?cron=daily",
       "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/api/news?cron=pick",
+      "schedule": "0 1 * * *"
     }
   ],
   "headers": [

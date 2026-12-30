@@ -1710,32 +1710,40 @@ function viewNews() {
   const f = data.newsFull;
   const N = ui.news;
   const board = f?.board || [];
-  // 주제 탭: 기사가 2개 이상 묶인 큰 주제 6개까지 (예: 쿠바 전쟁 · 증안펀드)
-  const topics = (f?.topics || []).filter((t) => t.n >= 2).slice(0, 6);
-  if (!["top", "brief"].includes(N.tab) && !(N.tab.startsWith("topic:") && topics.some((t) => "topic:" + t.name === N.tab))) N.tab = "top";
-  const tabs = [["top", "중요한 순"], ...topics.map((t) => ["topic:" + t.name, t.name]), ["brief", "쉽게 풀이"]];
+  // 주제 탭: 기사가 4개 이상 모인 큰 주제 4개까지 (예: 쿠바 전쟁 · 증안펀드), 그 뒤에 분야 탭(금리·환율, 부동산 …): 기사가 3개 이상인 분야만
+  const topics = (f?.topics || []).filter((t) => t.n >= 4).slice(0, 4);
+  const nArt = (l) => l.reduce((a, x) => a + 1 + (x.related?.length || 0), 0);
+  const cats = (f?.cats || []).filter((c) => nArt(board.filter((x) => x.cat === c)) >= 3);
+  const tabs = [["top", "중요한 순"], ["daily", "데일리 뉴스픽"], ...topics.map((t) => ["topic:" + t.name, t.name]), ...cats.map((c) => ["cat:" + c, c]), ["brief", "쉽게 풀이"]];
+  if (f && !tabs.some(([id]) => id === N.tab)) N.tab = "top";
+  // 한 칸에 사건이 5개가 안 되면 묶인 기사도 한 줄씩 펼쳐 보여 준다
+  const spread = (l) => (l.length >= 5 ? l.map((x) => ({ ...x, rel: x.related || [] })) : l.flatMap((x) => [x, ...(x.related || []).map((r) => ({ ...r, topic: x.topic }))]).map((x) => ({ ...x, rel: [] })));
   let list = null;
   if (f) {
     if (N.tab === "top") { // 한 주제는 하나만: 그 주제의 가장 중요한 사건을 대표로, 같은 주제의 다른 기사는 관련 기사로 묶음
       const seen = new Map();
       for (const it of board) {
-        if (!seen.has(it.topic)) seen.set(it.topic, { it, rel: [...(it.related || [])] });
+        if (it.topic === "기타") seen.set(it, { it, rel: it.related || [] });
+        else if (!seen.has(it.topic)) seen.set(it.topic, { it, rel: [...(it.related || [])] });
         else seen.get(it.topic).rel.push({ title: it.title, url: it.url, source: it.source, at: it.at, origin: it.origin }, ...(it.related || []));
       }
       list = [...seen.values()].map(({ it, rel }) => ({ ...it, rel }));
-    } else if (N.tab.startsWith("topic:")) list = board.filter((x) => x.topic === N.tab.slice(6)).map((x) => ({ ...x, rel: x.related || [] }));
+    } else if (N.tab === "daily") list = (f.daily?.items || []).map((x) => ({ ...x, rel: x.related || [] }));
+    else if (N.tab.startsWith("topic:")) list = spread(board.filter((x) => x.topic === N.tab.slice(6)));
+    else if (N.tab.startsWith("cat:")) list = spread(board.filter((x) => x.cat === N.tab.slice(4)));
   }
   const letters = [...LETTERS.filter((l) => profile.letters.includes(l.id)), ...profile.customLetters];
-  const when = f?.boardAt ? `${ago(new Date(f.boardAt).toISOString())} 정리` : "";
+  const dd = f?.daily?.day?.split("-").map(Number);
+  const when = N.tab === "daily" ? (dd ? `${dd[1]}월 ${dd[2]}일 오전 9시 30분` : "") : f?.boardAt ? `${ago(new Date(f.boardAt).toISOString())} 정리` : "";
   const empty = N.tab === "top" && f && !f.museCount ? `<p class="hint">피비(뮤즈 AI)가 보낸 국내 뉴스가 아직 없어요. 해외 뉴스만 보여요.</p>` : "";
-  const title = N.tab === "top" ? "지금 중요한 뉴스" : N.tab.slice(6);
+  const title = N.tab === "top" ? "지금 중요한 뉴스" : N.tab === "daily" ? "하루의 이슈 1~10위" : N.tab.replace(/^(topic|cat):/, "");
   return `${tabHead("뉴스")}
   <main class="scroll">
     <div class="tabs" role="tablist">${tabs.map(([id, label]) => `<button class="chip ${N.tab === id ? "on" : ""}" role="tab" aria-selected="${N.tab === id}" data-act="news-tab" data-t="${esc(id)}">${esc(label)}</button>`).join("")}</div>
-    ${N.tab === "brief" ? viewBrief() : `<section class="card"><div class="sec-title"><h2>${esc(title)}</h2><span>${esc(when)}</span></div>${empty}<div class="news">${list ? boardList(list, N.tab === "top") || `<p class="hint">뉴스가 없어요</p>` : `<p class="hint">불러오는 중…</p>`}</div>
-      <p class="hint" style="margin:8px 0 0">같은 사건 기사는 하나로 묶었어요. ${matchMedia("(hover: hover)").matches ? "마우스를 올리면" : "「관련 기사」를 누르면"} 묶인 기사가 보여요.</p></section>`}
+    ${N.tab === "brief" ? viewBrief() : `<section class="card"><div class="sec-title"><h2>${esc(title)}</h2><span>${esc(when)}</span></div>${empty}<div class="news">${list ? boardList(list, ["top", "daily"].includes(N.tab)) || `<p class="hint">${N.tab === "daily" ? "뉴스픽을 아직 만들지 못했어요. 잠시 뒤 다시 열어 주세요." : "뉴스가 없어요"}</p>` : `<p class="hint">불러오는 중…</p>`}</div>
+      <p class="hint" style="margin:8px 0 0">${N.tab === "daily" ? "매일 오전 9시 30분에 지난 하루의 이슈로 새로 바뀌어요. " : ""}같은 사건 기사는 하나로 묶었어요. ${matchMedia("(hover: hover)").matches ? "마우스를 올리면" : "「관련 기사」를 누르면"} 묶인 기사가 보여요.</p></section>`}
     ${letters.length ? `<div class="chips"><span class="hint">구독 중</span>${letters.map((l) => `<a class="chip small" href="${href(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ${ICON.out}</a>`).join("")}</div>` : ""}
-    <p class="foot">국내 뉴스는 피비(나의 뮤즈 AI)가 보내 준 것, 해외 뉴스는 GDELT·BBC에서 1시간마다 모은 거예요(제목은 AI가 한국어로). 30분마다 AI가 중요한 순서·해설·주제를 다시 매겨요. 제목을 누르면 원문으로 이동해요. 해설은 참고용이에요.</p>
+    <p class="foot">국내 뉴스는 피비(나의 뮤즈 AI)가 보내 준 것, 해외 뉴스는 GDELT·BBC·Guardian에서 1시간마다 모은 거예요(제목은 AI가 한국어로). 30분마다 순서를 다시 매기고, 새 기사가 계속 나오는 이야기는 일주일까지 남겨 둬요. 제목을 누르면 원문으로 이동해요. 해설은 참고용이에요.</p>
   </main>`;
 }
 // 뉴스 한 줄 + 묶인 관련 기사 (PC: 마우스를 올리면 펼침, 휴대폰: 「관련 기사 n개」를 눌러 펼침)
