@@ -336,7 +336,7 @@ const httpUrl = (u) => { try { const x = new URL(String(u)); return /^https?:$/.
 export async function museIngest(raw) {
   const list = (Array.isArray(raw) ? raw : [raw]).slice(0, 50).map((x) => ({
     title: clean(x?.title).slice(0, 200), url: httpUrl(x?.url || x?.link), source: clean(x?.source || x?.press || "").slice(0, 40) || "",
-    summary: clean(x?.summary || x?.description || "").slice(0, 300),
+    summary: clean(x?.summary || x?.description || "").slice(0, 600),
     at: new Date(Number.isFinite(Date.parse(x?.publishedAt || x?.at)) ? Date.parse(x.publishedAt || x.at) : Date.now()).toISOString(),
   })).filter((x) => x.title && x.url).map((x) => ({ ...x, source: x.source || source(x.url), got: Date.now(), origin: "muse" }));
   const [f, labels] = await Promise.all([readDoc(MUSE_DOC), readLabels().catch(() => ({}))]);
@@ -399,7 +399,7 @@ async function labelNew(cands, labels, pool) {
       const part = todo.slice(b, b + BATCH), known = new Map();
       for (const x of pool) { const l = labels[x.url]; if (l?.topic) { const set = known.get(l.topic) || new Set(); if (l.story) set.add(l.story); known.set(l.topic, set); } }
       const names = [...known].slice(0, 50).map(([t, st]) => `${t}: ${[...st].slice(0, 5).join(" / ")}`).join("\n");
-      const text = `${names ? `<이미 쓰는 이름 (주제: 사건들)>\n${names}\n\n` : ""}<뉴스>\n` + part.map((it, i) => `[${i}] (${it.origin === "muse" ? "국내" : "해외"} · ${it.source || ""}) ${it.title}${it.summary ? ` — ${it.summary}` : ""}`).join("\n");
+      const text = `${names ? `<이미 쓰는 이름 (주제: 사건들)>\n${names}\n\n` : ""}<뉴스>\n` + part.map((it, i) => `[${i}] (${it.origin === "muse" ? "국내" : "해외"} · ${it.source || ""}) ${it.title}${it.summary ? ` — ${it.summary.slice(0, 300)}` : ""}`).join("\n");
       const out = await generate({ system: `너는 2030 대학생·사회초년생을 위한 경제 뉴스 편집자야. 아래 뉴스마다 중요도(1~10)·분야·해설을 매겨.
 - 중요도: 나라 경제·시장 전체·많은 사람의 돈(금리·환율·물가·증시·세금·집값·일자리)에 영향이 클수록, 정부의 새 정책·대책일수록, 여러 곳이 같은 일을 다룰수록 높게. 해외 증권사 목표가·특징주·광고성·연예 기사는 낮게.
 - topic(큰 주제)과 story(구체 사건)를 붙여. 같은 흐름(예: 쿠바 전쟁과 호르무즈 해협·유가 영향)은 같은 topic, 같은 사건을 다룬 기사끼리는 같은 story 이름을 글자 하나 다르지 않게 똑같이 써. 국내·해외 기사라도 같은 사건이면 같은 이름.
@@ -433,10 +433,46 @@ async function rankStories(arts, now = Date.now()) {
     const r = its[0], score = Math.max(...its.map((x) => x.score)), hot = its.filter((x) => ageDay(x) < 1).length;
     return { title: r.title, url: r.url, source: r.source, summary: r.summary, at: r.at, origin: r.origin, orig: r.orig, why: r.why, cat: r.cat, score,
       rank: Math.round((score + Math.min(2, Math.max(0, hot - 1) * 0.5) - Math.min(...its.map(ageDay))) * 100) / 100,
-      topic: g.topic, story: g.story, related: its.slice(1, 21).map(({ title, url, source, at, origin, orig, why }) => ({ title, url, source, at, origin, orig, why })) };
+      topic: g.topic, story: g.story, related: its.slice(1, 21).map(({ title, url, source, at, origin, orig, why, summary, cat }) => ({ title, url, source, at, origin, orig, why, summary, cat })) };
   }).sort((a, b) => b.rank - a.rank || b.related.length - a.related.length);
 }
 const withLabels = (list, labels) => list.map((it) => { const l = labels[it.url]; return l ? { ...it, ...l } : { ...it, score: it.origin === "muse" ? 5 : 4, why: "", cat: catOf(it) }; }); // AI가 안 되면 피비 뉴스 먼저, 최신 순
+
+// 기사 대표 이미지: 기사 페이지가 링크 미리보기용으로 공개한 주소(og:image)만 읽어 기억한다(그림 파일은 저장하지 않음). newsImages/current { url: { u, t } }
+// 한 번에 40개까지, 못 찾은 기사는 6시간 뒤 다시. 여러 기사에 똑같이 나오는 그림은 언론사 로고로 보고 안 쓴다
+const IMG_DOC = "newsImages/current";
+let imgMem = null;
+async function ogImage(url) {
+  const u = new URL(url);
+  if (u.protocol !== "https:" || !/\.[a-z]{2,}$/i.test(u.hostname) || u.hostname === "t.me") return ""; // 텔레그램은 채널 사진이라 뺌
+  const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; LinkPreview/1.0)", Accept: "text/html" }, signal: AbortSignal.timeout(5000) });
+  if (!r.ok || !r.body || !/html/i.test(r.headers.get("content-type") || "")) { r.body?.cancel().catch(() => {}); return ""; }
+  const dec = new TextDecoder(); let h = "";
+  for await (const c of r.body) { h += dec.decode(c, { stream: true }); if (h.length > 300e3 || /<\/head>/i.test(h)) break; }
+  for (const m of h.matchAll(/<meta\s[^>]*>/gi)) {
+    if (!/(property|name)\s*=\s*["']?(og:image|og:image:url|twitter:image)["'\s>]/i.test(m[0])) continue;
+    const c = (m[0].match(/content\s*=\s*"([^"]+)"/i) || m[0].match(/content\s*=\s*'([^']+)'/i) || [])[1];
+    if (!c) continue;
+    try { const x = new URL(c.trim().replace(/&amp;/g, "&"), url); if (/^https?:$/.test(x.protocol) && x.href.length < 600) return x.href.replace(/^http:/, "https:"); } catch {}
+  }
+  return "";
+}
+export async function addImages(items) {
+  try {
+    imgMem ||= JSON.parse((await readDoc(IMG_DOC)).map || "{}");
+    const flat = [...items, ...items.flatMap((x) => x.related || [])], now = Date.now();
+    const todo = flat.filter((x) => { const m = imgMem[x.url]; return !m || (!m.u && now - m.t > 6 * H); }).slice(0, 40);
+    if (todo.length) {
+      await Promise.all(todo.map(async (x) => { imgMem[x.url] = { u: await ogImage(x.url).catch(() => ""), t: now }; }));
+      const keep = Object.entries(imgMem).filter(([, v]) => now - v.t < KEEP + 24 * H).sort((a, b) => b[1].t - a[1].t);
+      imgMem = Object.fromEntries(fit(keep));
+      await fsSet(IMG_DOC, { map: JSON.stringify(imgMem), at: now });
+    }
+    const n = new Map(); for (const v of Object.values(imgMem)) if (v.u) n.set(v.u, (n.get(v.u) || 0) + 1);
+    for (const x of flat) { const u = imgMem[x.url]?.u; if (u && n.get(u) === 1) x.image = u; else delete x.image; }
+  } catch (e) { console.error("images", e.message); }
+  return items;
+}
 
 let boardMem = null, boardBusy = null;
 export async function newsBoard(force = false) {
@@ -457,6 +493,7 @@ export async function newsBoard(force = false) {
     }
     const arts = withLabels([...muse, ...glob], labels);
     const items = fit((await rankStories(arts)).slice(0, 200));
+    await addImages(items);
     // 주제 목록(탭): 같은 주제 이름끼리 묶어 기사 수·가장 높은 순위
     const T = new Map();
     for (const it of items) { const k = nameKey(it.topic); const t = T.get(k) || { name: it.topic, n: 0, stories: 0, score: it.rank }; it.topic = t.name; t.n += 1 + it.related.length; t.stories++; t.score = Math.max(t.score, it.rank); T.set(k, t); }

@@ -1733,6 +1733,7 @@ function viewNews() {
     else if (N.tab.startsWith("cat:")) list = spread(board.filter((x) => x.cat === N.tab.slice(4)));
   }
   const letters = [...LETTERS.filter((l) => profile.letters.includes(l.id)), ...profile.customLetters];
+  const shown = N.shown || 12; // 한 번에 12개씩
   const dd = f?.daily?.day?.split("-").map(Number);
   const when = N.tab === "daily" ? (dd ? `${dd[1]}월 ${dd[2]}일 오전 9시 30분` : "") : f?.boardAt ? `${ago(new Date(f.boardAt).toISOString())} 정리` : "";
   const empty = N.tab === "top" && f && !f.museCount ? `<p class="hint">피비(뮤즈 AI)가 보낸 국내 뉴스가 아직 없어요. 해외 뉴스만 보여요.</p>` : "";
@@ -1740,28 +1741,39 @@ function viewNews() {
   return `${tabHead("뉴스")}
   <main class="scroll">
     <div class="tabs" role="tablist">${tabs.map(([id, label]) => `<button class="chip ${N.tab === id ? "on" : ""}" role="tab" aria-selected="${N.tab === id}" data-act="news-tab" data-t="${esc(id)}">${esc(label)}</button>`).join("")}</div>
-    ${N.tab === "brief" ? viewBrief() : `<section class="card"><div class="sec-title"><h2>${esc(title)}</h2><span>${esc(when)}</span></div>${empty}<div class="news">${list ? boardList(list, ["top", "daily"].includes(N.tab)) || `<p class="hint">${N.tab === "daily" ? "뉴스픽을 아직 만들지 못했어요. 잠시 뒤 다시 열어 주세요." : "뉴스가 없어요"}</p>` : `<p class="hint">불러오는 중…</p>`}</div>
-      <p class="hint" style="margin:8px 0 0">${N.tab === "daily" ? "매일 오전 9시 30분에 지난 하루의 이슈로 새로 바뀌어요. " : ""}같은 사건 기사는 하나로 묶었어요. ${matchMedia("(hover: hover)").matches ? "마우스를 올리면" : "「관련 기사」를 누르면"} 묶인 기사가 보여요.</p></section>`}
+    ${N.tab === "brief" ? viewBrief() : `<section class="nsec"><div class="sec-title"><h2>${esc(title)}</h2><span>${esc(when)}</span></div>${empty}
+      ${!list ? `<p class="hint">불러오는 중…</p>` : list.length ? `<div class="ncards">${boardCards(list.slice(0, shown), N.tab === "daily")}</div>` : `<p class="hint">${N.tab === "daily" ? "뉴스픽을 아직 만들지 못했어요. 잠시 뒤 다시 열어 주세요." : "뉴스가 없어요"}</p>`}
+      ${list && list.length > shown ? `<button class="nc-load" data-act="news-load">뉴스 더 보기 (${list.length - shown}개 남음)</button>` : ""}
+      ${N.tab === "daily" ? `<p class="hint" style="margin:16px 0 0">매일 오전 9시 30분에 지난 하루의 이슈로 새로 바뀌어요.</p>` : ""}</section>`}
     ${letters.length ? `<div class="chips"><span class="hint">구독 중</span>${letters.map((l) => `<a class="chip small" href="${href(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ${ICON.out}</a>`).join("")}</div>` : ""}
     <p class="foot">국내 뉴스는 피비(나의 뮤즈 AI)가 보내 준 것, 해외 뉴스는 GDELT·BBC·Guardian에서 1시간마다 모은 거예요(제목은 AI가 한국어로). 30분마다 순서를 다시 매기고, 새 기사가 계속 나오는 이야기는 일주일까지 남겨 둬요. 제목을 누르면 원문으로 이동해요. 해설은 참고용이에요.</p>
   </main>`;
 }
-// 뉴스 한 줄 + 묶인 관련 기사 (PC: 마우스를 올리면 펼침, 휴대폰: 「관련 기사 n개」를 눌러 펼침)
-function boardList(items, ranked) {
-  const meta = (it) => `${it.origin ? `<span class="badge ${it.origin === "muse" ? "b-down" : "b-flat"}">${it.origin === "muse" ? "피비" : "해외"}</span>` : ""}<span>${esc(it.source || "")}</span>${it.at ? `<span>· ${ago(it.at)}</span>` : ""}`;
-  return (items || []).map((it, i) => {
-    const rel = it.rel || [];
-    return `<div class="nitem">
-      <a href="${href(it.url)}" target="_blank" rel="noopener">
-        ${ranked ? `<span class="no">${i + 1}</span>` : ""}
-        <div style="flex:1;min-width:0"><div class="t">${esc(it.title)}</div>
-          ${it.why ? `<p style="margin:4px 0 0;font-size:calc(13px * var(--fs, 1));line-height:1.55;color:var(--ink)">${mascot(16)} ${esc(it.why)}</p>` : ""}
-          <div class="m">${it.topic ? `<span class="badge b-green">${esc(it.topic)}</span>` : ""}${meta(it)}${rel.length ? `<span class="nrel-n">· 관련 기사 ${rel.length}개</span>` : ""}</div></div></a>
-      ${rel.length ? `<button class="nrel-btn" data-act="news-rel" data-n="${rel.length}" aria-expanded="false">관련 기사 ${rel.length}개 보기</button>
-        <div class="nrel">${rel.map((r) => `<a href="${href(r.url)}" target="_blank" rel="noopener"><span class="t">${esc(r.title)}</span><span class="m">${meta(r)}</span></a>`).join("")}</div>` : ""}
-    </div>`;
+// 뉴스 카드: 큰 그림(기사 대표 이미지, 없으면 분야 색 + 루미) + 제목 + 한두 줄 해설 + 「더 알아보기」(피비 인사이트·관련 기사 펼침)·「기사 보기 ›」
+const CAT_TONE = { "금리·환율": "#C9DCFB,#F1F6FF", "증시·기업": "#F6CFCF,#FFF4F4", "물가·소비": "#F8E3B5,#FFFAEC", "부동산": "#CFE8D6,#F3FBF5", "정책·세금": "#D3D7E3,#F5F6FA", "일자리·청년": "#C3EBE9,#F0FBFB", "산업·기술": "#D9CDF6,#F7F4FF", "세계": "#BFE0F3,#F0F9FE" };
+function insightHtml(s) {
+  const parts = String(s || "").split(/(?=(?:무슨 일|증시 영향)\s*:)/).map((x) => x.trim()).filter(Boolean);
+  return parts.map((x) => { const m = x.match(/^(무슨 일|증시 영향)\s*:\s*([\s\S]*)$/); return m ? `<p><b>${m[1]}</b>${esc(m[2])}</p>` : `<p>${esc(x)}</p>`; }).join("");
+}
+function boardCards(items, ranked) {
+  const meta = (it) => [it.source, it.at ? ago(it.at) : ""].filter(Boolean).map(esc).join(" · ");
+  return items.map((it, i) => {
+    const rel = it.rel || [], more = it.why || it.summary || rel.length;
+    return `<article class="nc">
+      <a class="nc-img" href="${href(it.url)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true" style="background:linear-gradient(${CAT_TONE[it.cat] || CAT_TONE["정책·세금"]})">
+        <span class="nc-lumi">${mascot(96)}</span>${it.image ? `<img src="${href(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}${ranked ? `<span class="nc-rank">${i + 1}위</span>` : ""}</a>
+      <div class="nc-topic">${esc(it.topic && it.topic !== "기타" ? it.topic : it.cat || "")}</div>
+      <h3><a href="${href(it.url)}" target="_blank" rel="noopener">${esc(it.title)}</a></h3>
+      ${it.why ? `<p class="nc-why">${esc(it.why)}</p>` : ""}
+      <div class="nc-meta">${meta(it)}</div>
+      <div class="nc-btns">${more ? `<button class="nc-more" data-act="news-rel" aria-expanded="false">더 알아보기</button>` : ""}<a href="${href(it.url)}" target="_blank" rel="noopener">기사 보기 ›</a></div>
+      ${more ? `<div class="nc-detail">${insightHtml(it.summary) || (it.why ? `<p>${esc(it.why)}</p>` : "")}
+        ${rel.length ? `<b class="nc-relh">관련 기사 ${rel.length}개</b>${rel.map((r) => `<a href="${href(r.url)}" target="_blank" rel="noopener">${esc(r.title)}<span>${meta(r)}</span></a>`).join("")}` : ""}</div>` : ""}
+    </article>`;
   }).join("");
 }
+// 이미지를 못 불러오면 지우고 뒤에 깔린 루미 그림을 보여 준다
+document.addEventListener("error", (e) => { if (e.target?.matches?.(".nc-img > img")) e.target.remove(); }, true);
 
 function briefCards(b) {
   return (b.points || []).map((pt) => `<div class="bp">
@@ -6154,8 +6166,9 @@ document.addEventListener("click", async (e) => {
       if (route() === "news") render();
       break;
     }
-    case "news-tab": openNews(el.dataset.t); break;
-    case "news-rel": { const box = el.closest(".nitem"); const on = box?.classList.toggle("open"); el.setAttribute("aria-expanded", String(!!on)); el.textContent = on ? "관련 기사 접기" : `관련 기사 ${el.dataset.n}개 보기`; break; }
+    case "news-tab": ui.news.shown = 12; openNews(el.dataset.t); break;
+    case "news-load": ui.news.shown = (ui.news.shown || 12) + 12; render(); break;
+    case "news-rel": { const on = el.closest(".nc")?.classList.toggle("open"); el.setAttribute("aria-expanded", String(!!on)); el.textContent = on ? "접기" : "더 알아보기"; break; }
     case "add-watch-s": {
       const v = el.dataset.v;
       if (profile.watch.length >= 10) { toast("관심 종목은 10개까지예요"); break; }

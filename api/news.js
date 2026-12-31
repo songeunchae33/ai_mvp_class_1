@@ -7,7 +7,7 @@
 // GET  /api/news?check=1                  → 점검: 피비가 마지막으로 보낸 시각·개수, 해외 모은 시각, 순위 10개
 import crypto from "node:crypto";
 import { cache, quota, adminReady, fsSet, fsReq, fromFs } from "./_util.js";
-import { PREF_QUERY, keywords, searchUrl, museIngest, museItems, globalPool, newsBoard, newsDaily, pickSlot, CATS } from "./_news.js";
+import { PREF_QUERY, keywords, searchUrl, museIngest, museItems, globalPool, newsBoard, newsDaily, pickSlot, addImages, CATS } from "./_news.js";
 import { interestWords, normTitle } from "./_policy.js";
 
 const kst = (t) => (t ? new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ") + " (한국)" : null);
@@ -75,7 +75,7 @@ export default async function handler(req, res) {
         지금: kst(Date.now()), 피비_마지막으로보낸시각: kst(M.at) || "아직 받은 적 없어요", 피비뉴스_쌓인개수: M.items.length,
         피비_마지막시도: last ? `${kst(last.at)} · ${last.status} · ${last.msg}${last.query ? "" : " (주소에 ?ingest=1 없음)"}${last.auth ? "" : " (토큰 머리글 없음)"}` : "우리 서버에 들어온 시도가 없어요 (주소를 확인해 주세요)",
         해외_마지막으로모은시각: kst(G.at), 해외뉴스_개수: G.items.length, 해외_출처: G.provider,
-        순위_마지막계산: kst(B.at), 순위_AI: B.ai || "-", 화면에나오는_기사수: B.n, AI가_아직못본기사: B.pending || 0,
+        순위_마지막계산: kst(B.at), 순위_AI: B.ai || "-", 화면에나오는_기사수: B.n, AI가_아직못본기사: B.pending || 0, 이미지있는_이야기: `${B.items.filter((x) => x.image).length} / ${B.items.length}`,
         데일리뉴스픽: D?.items?.length ? `${D.day} · ${D.items.map((x, i) => `${i + 1}. ${x.title}`).join(" / ")}` : "아직 없어요", 중요한순_10개: B.items.slice(0, 10).map((x, i) => `${i + 1}. [${x.score}점·${x.origin === "muse" ? "피비" : "해외"}·${x.topic || "-"}${x.related?.length ? `·관련 ${x.related.length}` : ""}] ${x.title}`),
         주제: (B.topics || []).slice(0, 12).map((t) => `${t.name}(${t.n})`).join(" · "),
       });
@@ -99,6 +99,7 @@ export default async function handler(req, res) {
   const interests = String(req.query.interests || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6);
   try {
     const D = full ? await newsDaily().catch((e) => { console.error("daily", e.message); return null; }) : null;
+    if (D?.items?.length) await addImages(D.items);
     const B = await newsBoard();
     const board = B.items;
     const muse = board.filter((x) => x.origin === "muse"), global = board.filter((x) => x.origin === "global");

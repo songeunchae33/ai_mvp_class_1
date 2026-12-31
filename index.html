@@ -1325,23 +1325,32 @@
     .news a .m { font-size: 13px; }
   }
 
-  /* 뉴스: 같은 사건 기사 묶음 (PC는 마우스를 올리면 펼침, 휴대폰은 버튼) */
-  .nitem { border-bottom: 1px solid var(--line); }
-  .nitem:last-child { border-bottom: none; }
-  .news .nitem > a { border-bottom: none !important; }
-  .nrel { display: none; margin: 0 0 10px 28px; padding: 6px 12px; border-left: 3px solid #DCE5FB; background: #F5F8FF; border-radius: 0 12px 12px 0; }
-  .news .nrel a { display: flex; flex-direction: column; gap: 2px; padding: 8px 0 !important; border-bottom: 1px dashed var(--line) !important; }
-  .news .nrel a:last-child { border-bottom: none !important; }
-  .nrel .t { font-size: calc(14px * var(--fs, 1)) !important; font-weight: 500; }
-  .nrel .m { display: flex; gap: 4px; align-items: center; font-size: calc(12px * var(--fs, 1)); color: var(--sub); }
-  .nrel-n { color: var(--blue, #245296); font-weight: 600; }
-  .nrel-btn { margin: -2px 0 10px 28px; border: none; background: #EAF0FF; color: var(--blue, #245296); font-size: calc(12px * var(--fs, 1)); font-weight: 700; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
-  .nitem.open .nrel { display: block; }
-  @media (hover: hover) and (pointer: fine) {
-    .nrel-btn { display: none; }
-    .nitem:hover .nrel { display: block; }
-    .nitem:hover { background: rgba(234, 240, 255, 0.35); border-radius: 12px; }
-  }
+  /* 뉴스 카드: 큰 그림 + 가운데 제목·해설 + 알약 버튼 */
+  .ncards { display: grid; grid-template-columns: 1fr; gap: 40px 20px; align-items: start; margin-top: 12px; }
+  .nc { text-align: center; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+  .nc-img { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 3; border-radius: 24px; overflow: hidden; }
+  .nc-img > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .nc-rank { position: absolute; left: 14px; top: 14px; padding: 4px 12px; border-radius: 999px; background: #fff; color: #1F2430; font-size: calc(14px * var(--fs, 1)); font-weight: 700; }
+  .nc-topic { margin-top: 18px; color: #245296; font-size: calc(13px * var(--fs, 1)); font-weight: 700; }
+  .nc h3 { margin: 6px 0 0; font-size: calc(21px * var(--fs, 1)); line-height: 1.38; font-weight: 700; }
+  .nc h3 a { color: var(--ink); text-decoration: none; }
+  .nc-why { margin: 10px 4px 0; font-size: calc(15px * var(--fs, 1)); line-height: 1.6; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .nc.open .nc-why { display: block; }
+  .nc-meta { margin-top: 10px; font-size: calc(13px * var(--fs, 1)); color: var(--sub); }
+  .nc-btns { display: flex; justify-content: center; align-items: center; gap: 24px; margin-top: 16px; }
+  .nc-btns a, .nc-more { font-size: calc(15px * var(--fs, 1)); min-height: 44px; display: inline-flex; align-items: center; cursor: pointer; }
+  .nc-btns a { color: #245296; font-weight: 600; text-decoration: none; }
+  .nc-more { padding: 0 20px; border: none; border-radius: 999px; background: #245296; color: #fff; font-weight: 700; }
+  .nc-detail { display: none; margin-top: 16px; padding: 16px; border-radius: 16px; background: #fff; text-align: left; font-size: calc(15px * var(--fs, 1)); line-height: 1.65; }
+  .nc.open .nc-detail { display: block; }
+  .nc-detail p { margin: 0 0 12px; }
+  .nc-detail p b { display: block; color: #245296; font-size: calc(13px * var(--fs, 1)); }
+  .nc-detail a { display: block; padding: 10px 0; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; line-height: 1.5; }
+  .nc-detail a span { display: block; font-size: calc(12px * var(--fs, 1)); color: var(--sub); }
+  .nc-relh { display: block; margin: 4px 0 8px; font-size: calc(13px * var(--fs, 1)); }
+  .nc-load { display: block; margin: 32px auto 0; min-height: 48px; padding: 0 24px; border: none; border-radius: 12px; background: #EAF0FF; color: #245296; font-size: calc(15px * var(--fs, 1)); font-weight: 700; cursor: pointer; }
+  @media (min-width: 640px) { .ncards { grid-template-columns: 1fr 1fr; } }
+  @media (min-width: 1024px) { .ncards { grid-template-columns: repeat(3, 1fr); } .nsec { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>
